@@ -6,7 +6,7 @@ examples come from [samples/boot-app](../samples/boot-app) and from the tests.
 ## Add the starter
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.0.0")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.1.0")
 ```
 
 The starter brings `openfle-core` and `openfle-spring-data-mongodb`. Your application needs

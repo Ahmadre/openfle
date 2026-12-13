@@ -2,9 +2,9 @@
 
 Two other ways to encrypt fields with Spring Data MongoDB are MongoDB's own client-side field level
 encryption (CSFLE) and the library spring-data-mongodb-encrypt. The table compares them with
-OpenFLE 1.0.0 as their documentation described them on 2026-12-13.
+OpenFLE 1.1.0 as their documentation described them on 2026-12-13.
 
-| | MongoDB CSFLE | spring-data-mongodb-encrypt 2.9.2 | OpenFLE 1.0.0 |
+| | MongoDB CSFLE | spring-data-mongodb-encrypt 2.9.2 | OpenFLE 1.1.0 |
 |---|---|---|---|
 | Automatic encryption | Enterprise and Atlas only; Community decrypts only | annotation `@Encrypted` | annotation `@EncryptedField` |
 | MongoDB Community | explicit encryption only, in Spring Data through `@ExplicitEncrypted` | yes | yes |

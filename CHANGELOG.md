@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+Adds OpenBao Transit as a key service. Value format 1 and the documents in `openfle_keys` are
+unchanged.
+
 ### Added
 
 - A documentation site at https://ahmadre.github.io/openfle/, built from the pages in this
@@ -36,5 +41,6 @@ First stable release. Value format 1 and the documents in `openfle_keys` are fro
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
 
-[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Ahmadre/openfle/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ahmadre/openfle/releases/tag/v1.0.0
