@@ -6,7 +6,7 @@ examples come from [samples/boot-app](../samples/boot-app) and from the tests.
 ## Add the starter
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:<version>")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.0.0-rc.1")
 ```
 
 The starter brings `openfle-core` and `openfle-spring-data-mongodb`. Your application needs
@@ -102,6 +102,14 @@ keys.
 An encrypted value is a BSON binary with subtype `0x80`. It is 61 bytes longer than the
 plaintext. A `$jsonSchema` rule that requires `bsonType: "string"` for such a field has to accept
 `binData` instead. [Value format 1](format-1.md) describes the bytes.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/database-view-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/database-view-light.png">
+    <img src="images/database-view.gif" alt="Animation: the same customer document in mongosh. Without OpenFLE, email and iban are readable. With OpenFLE they are stored as Binary.createFromBase64(..., 128), while _id, name and createdAt stay readable. What stays visible is whether a field is set and roughly how long its value is." width="800">
+  </picture>
+</p>
 
 ## Reading, writing and querying
 

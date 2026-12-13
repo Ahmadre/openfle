@@ -1,4 +1,15 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/openfle-logo-dark.png">
+    <img src="docs/images/logo/openfle-logo-light.png" alt="OpenFLE" width="380">
+  </picture>
+</p>
+
 # OpenFLE for Spring Data MongoDB
+
+[![Maven Central](https://img.shields.io/maven-central/v/com.ahmadre.openfle/openfle-spring-boot-starter)](https://central.sonatype.com/namespace/com.ahmadre.openfle)
+[![CI](https://github.com/Ahmadre/openfle/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmadre/openfle/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 OpenFLE (Open Field Level Encryption) encrypts single fields of your documents before Spring Data
 MongoDB writes them and decrypts them when it reads. You mark a field with an annotation; the rest
@@ -9,7 +20,16 @@ are stored in the database. Both can be rotated while the application runs. Valu
 with XAES-256-GCM and bound to their field name. OpenFLE works with every MongoDB edition,
 Community included, and needs no native library.
 
-**Status:** under development, not released yet.
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/write-and-read-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/write-and-read-light.png">
+    <img src="docs/images/write-and-read.gif" alt="Animation: inside a Spring Data application, the value of a field marked with @EncryptedField goes to OpenFLE. The data key comes wrapped from the collection openfle_keys and is unwrapped with the master key from configuration. XAES-256-GCM turns the value into 76 bytes of BSON binary subtype 0x80 (header, data key id, nonce, ciphertext, tag), which MongoDB stores. On reading, OpenFLE checks the tag first, then decrypts and hands the plaintext back." width="800">
+  </picture>
+</p>
+
+**Status:** release candidate `1.0.0-rc.1` on Maven Central. The API and value format 1 can
+still change until 1.0.0.
 
 ## Known limits
 
@@ -41,7 +61,17 @@ not.
 Add the starter. It needs Spring Boot 4 and `spring-boot-starter-data-mongodb`:
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:<version>")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.0.0-rc.1")
+```
+
+or with Maven:
+
+```xml
+<dependency>
+    <groupId>com.ahmadre.openfle</groupId>
+    <artifactId>openfle-spring-boot-starter</artifactId>
+    <version>1.0.0-rc.1</version>
+</dependency>
 ```
 
 Mark the field and give it a name. The name is part of every encrypted value, so keep it when you
@@ -68,6 +98,31 @@ that is no longer configured.
 
 The code above comes from [samples/boot-app](samples/boot-app), which has an end-to-end test
 against MongoDB.
+
+## How it works
+
+A master key outside the database wraps the data keys; the data keys encrypt the field values.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/key-levels-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/key-levels-light.png">
+    <img src="docs/images/key-levels.gif" alt="Diagram: a master key outside the database wraps two data keys in openfle_keys, one for the key scope default and one for payments. Each data key encrypts one field of a customers document. Every value names its data key, and every data key names the master key that wrapped it." width="800">
+  </picture>
+</p>
+
+What someone with access to the database sees, without and with OpenFLE:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/database-view-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/database-view-light.png">
+    <img src="docs/images/database-view.gif" alt="Animation: the same customer document in mongosh. Without OpenFLE, email and iban are readable. With OpenFLE they are stored as Binary.createFromBase64(..., 128), while _id, name and createdAt stay readable. What stays visible is whether a field is set and roughly how long its value is." width="800">
+  </picture>
+</p>
+
+The documentation below has animations for rotating keys, for the migration and for the bytes of a
+stored value.
 
 ## Documentation
 

@@ -3,6 +3,14 @@
 OpenFLE encrypts field values inside the application, before they reach MongoDB. Someone who sees
 only the database sees ciphertext; someone who controls the application sees everything.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/database-view-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/database-view-light.png">
+    <img src="images/database-view.gif" alt="Animation: the same customer document in mongosh. Without OpenFLE, email and iban are readable. With OpenFLE they are stored as Binary.createFromBase64(..., 128), while _id, name and createdAt stay readable. What stays visible is whether a field is set and roughly how long its value is." width="800">
+  </picture>
+</p>
+
 ## What OpenFLE protects against
 
 - Reading the database without the application's keys: database administrators, and anyone who

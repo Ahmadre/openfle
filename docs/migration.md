@@ -36,6 +36,14 @@ default). The `FieldMigrator` bean can also be called directly.
 
 The order matters, because old instances still write plaintext while new ones roll out.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/migration-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/migration-light.png">
+    <img src="images/migration.gif" alt="Animation: old instances store customer.email in plaintext. Step 1: new instances run with plaintext-read=accept and encrypt every value they save. Step 2: once the old instances are gone, the migration encrypts the remaining values and reports 5 encrypted, 0 skipped and 0 failed. Step 3: with plaintext-read=reject, a plaintext value written directly into the database fails on reading." width="800">
+  </picture>
+</p>
+
 1. Roll out with `plaintext-read=accept`. New instances read the plaintext that old ones still
    write, and encrypt every value they save. The sample application keeps this setting in its
    `migration` profile:

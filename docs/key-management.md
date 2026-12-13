@@ -11,6 +11,14 @@ The id of a data key is part of every value it encrypts. The id of the master ke
 every data key it wraps. Several master keys can be configured at the same time; exactly one is
 active and wraps new data keys.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/key-levels-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/key-levels-light.png">
+    <img src="images/key-levels.gif" alt="Diagram: a master key outside the database wraps two data keys in openfle_keys, one for the key scope default and one for payments. Each data key encrypts one field of a customers document. Every value names its data key, and every data key names the master key that wrapped it." width="800">
+  </picture>
+</p>
+
 ## 1. Create and store a master key
 
 A master key is 32 random bytes in standard Base64:
@@ -51,6 +59,14 @@ allowed: a wrapped data key recorded today could be unwrapped later with a quant
 
 The field values do not change. Only the data keys are wrapped again.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/rotate-master-key-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/rotate-master-key-light.png">
+    <img src="images/rotate-master-key.gif" alt="Animation: the new master key 2027-01 is added next to 2026-12 and made active. At startup each of three data keys in openfle_keys is unwrapped with 2026-12 and wrapped again with 2027-01, and the health detail dataKeysByMasterKey moves from 3 under 2026-12 to 3 under 2027-01. The encrypted values in customers stay unchanged. Then the old master key is removed." width="800">
+  </picture>
+</p>
+
 Step 1: add the new key next to the old one and make it active, then roll out:
 
 ```properties
@@ -84,6 +100,14 @@ test runs them against MongoDB.
 
 Rotating a data key encrypts the values of its scope again. Do it when a data key may have been
 exposed, or on a schedule.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/rotate-data-key-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/rotate-data-key-light.png">
+    <img src="images/rotate-data-key.gif" alt="Animation: rotateDataKey makes data key A decrypt-only and data key B active, and a new document is written with B. FieldMigrator.run() encrypts the six values under A again with B. retireDataKey finds no value left under A and deletes it." width="800">
+  </picture>
+</p>
 
 ```java
     public UUID replaceDataKey(String scope) {

@@ -34,6 +34,14 @@ An encrypted value is stored as BSON binary with subtype `0x80` (user defined). 
 
 A value is 61 bytes longer than its plaintext; the shortest valid value is 61 bytes.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/format-1-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/format-1-light.png">
+    <img src="images/format-1.gif" alt="Animation: the 76 bytes that store &quot;ada@example.com&quot;: a 5-byte header (marker 46 4C, version 01, algorithm 01 for XAES-256-GCM, value type 01 for UTF-8 text), the 16-byte id of the data key, a 24-byte nonce, 15 bytes of ciphertext and a 16-byte tag. The associated data is bytes 0 to 20 plus the field name customer.email; the tag covers the ciphertext and the associated data." width="800">
+  </picture>
+</p>
+
 ## Associated data
 
 The associated data is the 21 header bytes (offsets 0 to 20) followed by the field name in UTF-8. The field name

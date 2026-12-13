@@ -16,3 +16,5 @@ All notable changes to this project are documented in this file. The format foll
 - `openfle-spring-boot-starter`: auto-configuration, `openfle.*` settings, health component,
   masking of master key values in the actuator endpoints.
 - Documentation and a sample application.
+- A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
+  rebuilds them.
