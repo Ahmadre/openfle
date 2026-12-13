@@ -15,6 +15,7 @@ import com.ahmadre.openfle.core.key.DataKeys;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.mongodb.sample.Account;
 import com.ahmadre.openfle.mongodb.sample.Device;
+import com.ahmadre.openfle.mongodb.sample.Patient;
 import com.ahmadre.openfle.mongodb.support.MongoIntegrationTest;
 import com.ahmadre.openfle.mongodb.support.OpenFleTestApplication;
 import java.time.Clock;
@@ -156,6 +157,35 @@ class KeyRotationIntegrationTest extends MongoIntegrationTest {
         assertThat(keyStore.findActive("devices").orElseThrow().id()).isEqualTo(devicesKey);
         assertThat(report.byField().get("account.secret").reencrypted()).isEqualTo(1);
         assertThat(report.byField().get("device.token").reencrypted()).isZero();
+    }
+
+    @Test
+    void rotateDataKey_thenRun_reencryptsAFieldOfAnUnwrappedType_andRetireDeletesTheOldKey() {
+        var patients = template.getDb().getCollection("patients");
+        patients.drop();
+        template.getDb().getCollection("nodes").drop();
+        mappingContext.getPersistentEntity(Patient.class);
+        var locations = new EncryptedFieldScanner().scan(mappingContext).stream()
+                .filter(location -> location.collection().equals("patients")).toList();
+        var patientMigrator = new FieldMigrator(databaseFactory, locations, encryptor, legacyReaders, 100);
+        var patientRotation = new KeyRotation(dataKeys, patientMigrator);
+        template.save(new Patient("p1", "INS-1"));
+        try {
+            UUID old = encryptor.keyIdOf(patients.find(eq("_id", "p1")).first().get("ins_number", Binary.class)
+                    .getData());
+
+            UUID fresh = patientRotation.rotateDataKey("default");
+            MigrationReport report = patientMigrator.run();
+
+            assertThat(report.byField().get("insurance.number").reencrypted()).isEqualTo(1);
+            assertThat(encryptor.keyIdOf(patients.find(eq("_id", "p1")).first().get("ins_number", Binary.class)
+                    .getData())).isEqualTo(fresh);
+            assertThat(patientRotation.retireDataKey(old)).isTrue();
+            assertThat(template.findById("p1", Patient.class).getInsurance().getNumber()).isEqualTo("INS-1");
+        } finally {
+            // other tests count values per key across the whole database
+            patients.drop();
+        }
     }
 
     private UUID keyIdOfSecret(String id) {

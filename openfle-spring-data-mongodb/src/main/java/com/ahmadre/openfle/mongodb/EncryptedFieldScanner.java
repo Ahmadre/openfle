@@ -15,6 +15,7 @@ import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
 import org.springframework.data.mongodb.core.mapping.MongoPersistentEntity;
 import org.springframework.data.mongodb.core.mapping.MongoPersistentProperty;
+import org.springframework.data.mongodb.core.mapping.Unwrapped;
 
 /**
  * Finds every property annotated with {@link EncryptedField}, starting from the {@code @Document} types of a mapping
@@ -34,20 +35,39 @@ public final class EncryptedFieldScanner {
             if (entity.isAnnotationPresent(Document.class)) {
                 Set<Class<?>> onPath = new HashSet<>();
                 onPath.add(entity.getType());
-                walk(mappingContext, entity, entity.getCollection(), "", onPath, found);
+                walk(mappingContext, entity, entity.getCollection(), "", "", onPath, found);
             }
         }
         found.sort(Comparator.comparing(EncryptedFieldLocation::collection).thenComparing(EncryptedFieldLocation::path));
         return List.copyOf(found);
     }
 
+    /**
+     * @param prefix the path of the document that holds the entity's fields, empty for the root
+     * @param namePrefix what Spring Data puts in front of every field name of the entity: the prefixes of the
+     *     {@code @Unwrapped} properties that lead to it, empty otherwise
+     */
     private void walk(MongoMappingContext mappingContext, MongoPersistentEntity<?> entity, String collection,
-            String prefix, Set<Class<?>> onPath, List<EncryptedFieldLocation> found) {
+            String prefix, String namePrefix, Set<Class<?>> onPath, List<EncryptedFieldLocation> found) {
         entity.doWithProperties((PropertyHandler<MongoPersistentProperty>) property -> {
             if (property.isAssociation() || property.isDbReference() || property.isDocumentReference()) {
                 return;
             }
-            String path = prefix.isEmpty() ? property.getFieldName() : prefix + "." + property.getFieldName();
+            if (property.isUnwrapped()) {
+                // An unwrapped type has no document of its own: its fields are stored next to this one's,
+                // each with the prefix from the annotation.
+                Class<?> unwrappedType = property.getTypeInformation().getRequiredActualType().getType();
+                MongoPersistentEntity<?> unwrapped = mappingContext.getPersistentEntity(unwrappedType);
+                Unwrapped annotation = property.findAnnotation(Unwrapped.class);
+                if (unwrapped != null && annotation != null && onPath.add(unwrappedType)) {
+                    walk(mappingContext, unwrapped, collection, prefix, namePrefix + annotation.prefix(), onPath,
+                            found);
+                    onPath.remove(unwrappedType);
+                }
+                return;
+            }
+            String name = namePrefix + property.getFieldName();
+            String path = prefix.isEmpty() ? name : prefix + "." + name;
             EncryptedField annotation = property.findAnnotation(EncryptedField.class);
             if (annotation != null) {
                 found.add(new EncryptedFieldLocation(collection, path, context(annotation, entity, property),
@@ -67,7 +87,7 @@ public final class EncryptedFieldScanner {
             }
             onPath.add(nestedType);
             walk(mappingContext, nested, collection, property.isMap() ? path + "." + EncryptedFieldLocation.MAP_KEYS : path,
-                    onPath, found);
+                    "", onPath, found);
             onPath.remove(nestedType);
         });
     }

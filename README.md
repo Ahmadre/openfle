@@ -46,9 +46,10 @@ Read these before you rely on OpenFLE:
    with a string, direct driver calls and raw `Document` objects. Use the `FieldEncryptor` bean
    there.
 6. OpenFLE finds encrypted fields by starting at the `@Document` types and following the
-   declared types of their fields. It does not find fields of an entity without `@Document`,
-   fields of a subtype that a field does not declare, or fields below the first level of a type
-   that contains itself (a tree of nodes, for example). Such fields are still encrypted, but they
+   declared types of their fields, including `@Unwrapped` types with their prefix. It does not
+   find fields of an entity without `@Document`, fields of a subtype that a field does not
+   declare, or fields below the first level of a type that contains itself (a tree of nodes, for
+   example). Such fields are still encrypted, but they
    are neither checked at startup nor migrated. `retireDataKey` is not affected: it reads every
    collection before it deletes a key.
 

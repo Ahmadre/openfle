@@ -20,6 +20,7 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
+import org.springframework.data.mongodb.core.mapping.Unwrapped;
 
 class EncryptedFieldScannerTest {
 
@@ -69,6 +70,18 @@ class EncryptedFieldScannerTest {
                 .filteredOn(location -> location.collection().equals("linking"))
                 .extracting(EncryptedFieldLocation::path)
                 .containsExactly("own");
+    }
+
+    @Test
+    void scan_findsFieldsOfAnUnwrappedType_underTheNameWithItsPrefix() {
+        assertThat(scanner.scan(context(Patient.class)))
+                .extracting(EncryptedFieldLocation::collection, EncryptedFieldLocation::path,
+                        EncryptedFieldLocation::owner, EncryptedFieldLocation::property)
+                .containsExactlyInAnyOrder(
+                        tuple("patients", "ins_number", Insurance.class, "number"),
+                        tuple("patients", "number", Insurance.class, "number"),
+                        tuple("patients", "home_ins_number", Insurance.class, "number"),
+                        tuple("patients", "visits.ins_number", Insurance.class, "number"));
     }
 
     static MongoMappingContext context(Class<?>... types) {
@@ -124,5 +137,37 @@ class EncryptedFieldScannerTest {
 
         @org.springframework.data.mongodb.core.mapping.DocumentReference
         Account other;
+    }
+
+    static class Insurance {
+        @EncryptedField("insurance.number")
+        String number;
+    }
+
+    static class Address {
+        @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL, prefix = "ins_")
+        Insurance insurance;
+    }
+
+    static class Visit {
+        @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL, prefix = "ins_")
+        Insurance insurance;
+    }
+
+    @Document("patients")
+    static class Patient {
+        @Id
+        String id;
+
+        @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL, prefix = "ins_")
+        Insurance insurance;
+
+        @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL)
+        Insurance withoutPrefix;
+
+        @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL, prefix = "home_")
+        Address home;
+
+        List<Visit> visits;
     }
 }

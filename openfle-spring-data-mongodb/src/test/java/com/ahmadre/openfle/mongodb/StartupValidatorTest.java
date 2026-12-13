@@ -14,6 +14,7 @@ import com.ahmadre.openfle.core.key.InMemoryDataKeyStore;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.mongodb.sample.Account;
+import com.ahmadre.openfle.mongodb.sample.Patient;
 import com.ahmadre.openfle.mongodb.sample.Profile;
 import java.lang.reflect.Proxy;
 import java.time.Clock;
@@ -40,6 +41,13 @@ class StartupValidatorTest {
 
         assertThat(validator.validate()).extracting(EncryptedFieldLocation::path)
                 .containsExactlyInAnyOrder("secret", "blob", "profile.note", "devices.token");
+    }
+
+    @Test
+    void validate_ofAFieldOfAnUnwrappedType_findsOurConverter() {
+        var validator = new StartupValidator(EncryptedFieldScannerTest.context(Patient.class), wired(), () -> keyEncryptor, store);
+
+        assertThat(validator.validate()).extracting(EncryptedFieldLocation::path).containsExactly("ins_number");
     }
 
     @Test
