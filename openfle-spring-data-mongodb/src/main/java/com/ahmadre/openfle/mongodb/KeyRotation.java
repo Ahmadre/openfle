@@ -40,7 +40,8 @@ public final class KeyRotation {
     }
 
     /**
-     * Deletes a data key that is no longer active, after counting that no value uses it any more.
+     * Deletes a data key that is no longer active, after counting that no value uses it any more. The count
+     * reads every collection of the database; see {@link FieldMigrator#countValuesUsingKey(UUID)}.
      *
      * @param id the data key
      * @return {@code false} if there is no such key or it is still active
@@ -50,7 +51,7 @@ public final class KeyRotation {
         long remaining = migrator.countValuesUsingKey(id);
         if (remaining > 0) {
             throw new IllegalStateException("Data key " + id + " still encrypts " + remaining
-                    + " values; run the migration before retiring it");
+                    + (remaining == 1 ? " value" : " values") + "; run the migration before retiring it");
         }
         return keys.delete(id);
     }

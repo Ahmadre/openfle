@@ -26,9 +26,12 @@ Read these before you rely on OpenFLE:
 5. Paths where Spring Data calls no converter are not covered: aggregation pipelines, `@Query`
    with a string, direct driver calls and raw `Document` objects. Use the `FieldEncryptor` bean
    there.
-6. A type that contains itself (a tree of nodes, for example) is followed one level deep when
-   OpenFLE looks for encrypted fields. Encrypted fields further down are not found, so they are
-   neither checked at startup nor migrated.
+6. OpenFLE finds encrypted fields by starting at the `@Document` types and following the
+   declared types of their fields. It does not find fields of an entity without `@Document`,
+   fields of a subtype that a field does not declare, or fields below the first level of a type
+   that contains itself (a tree of nodes, for example). Such fields are still encrypted, but they
+   are neither checked at startup nor migrated. `retireDataKey` is not affected: it reads every
+   collection before it deletes a key.
 
 [docs/threat-model.md](docs/threat-model.md) says what OpenFLE protects against and what it does
 not.

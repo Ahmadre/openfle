@@ -93,7 +93,28 @@ class KeyRotationIntegrationTest extends MongoIntegrationTest {
         assertThatThrownBy(() -> rotation.retireDataKey(old))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining(old.toString())
-                .hasMessageContaining("1");
+                .hasMessageContaining("still encrypts 1 value;");
+        assertThat(keyStore.findById(old)).isPresent();
+    }
+
+    @Test
+    void retireDataKey_whileValuesOutsideTheScannedFieldsUseTheKey_throws_andKeepsTheKey() {
+        template.save(new Account("x6", "value"));
+        UUID old = keyIdOfSecret("x6");
+        var context = FieldContext.of("account.secret");
+        var nodes = template.getDb().getCollection("nodes");
+        nodes.drop();
+        nodes.insertOne(new Document("_id", "n1").append("children", List.of(new Document("child",
+                new Document("secret", new Binary((byte) 0x80, encryptor.encrypt("deep", context)))))));
+        template.getDb().getCollection("accounts").updateOne(eq("_id", "x6"),
+                new Document("$set", new Document("removedField", new Binary((byte) 0x80,
+                        encryptor.encrypt("gone", context)))));
+        rotation.rotateDataKey("default");
+        migrator.run();
+
+        assertThatThrownBy(() -> rotation.retireDataKey(old))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("still encrypts 2 values");
         assertThat(keyStore.findById(old)).isPresent();
     }
 

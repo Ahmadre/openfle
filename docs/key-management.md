@@ -102,7 +102,9 @@ What each call does:
 2. `FieldMigrator.run()` encrypts every value that still uses the old key again with the new one.
    It can be stopped and started again at any time.
 3. `retireDataKey(id)` counts the values that still use the old key and deletes it only when there
-   are none. Otherwise it throws `IllegalStateException` with the count.
+   are none. Otherwise it throws `IllegalStateException` with the count. It reads every collection
+   of the database, at any depth, so it also finds values in fields the migration does not know,
+   for example a field removed from the model. On a large database this takes a while.
 
 Other instances keep the active key in their cache for up to `openfle.key-cache-ttl` and may write
 with the old key during that time. In an application with several instances, wait that long after

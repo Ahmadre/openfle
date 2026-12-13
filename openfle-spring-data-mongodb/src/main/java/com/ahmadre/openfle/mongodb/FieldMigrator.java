@@ -15,6 +15,7 @@ import com.ahmadre.openfle.core.LegacyValueReader;
 import com.ahmadre.openfle.core.format.Envelope;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoCursor;
+import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
@@ -123,24 +124,56 @@ public final class FieldMigrator {
     }
 
     /**
+     * Counts the values in format 1 that carry a data key. Unlike the migration this looks at every collection of
+     * the database and at every value at any depth, so it also finds values the encrypted fields do not lead to:
+     * fields removed from the model, types below a type that contains itself, subtypes a field does not declare.
+     * It reads the whole database.
+     *
      * @param dataKeyId a data key
      * @return how many values in format 1 carry this key
      */
     public long countValuesUsingKey(UUID dataKeyId) {
         Objects.requireNonNull(dataKeyId, "dataKeyId");
         long[] count = {0};
-        visitLeaves((location, value) -> {
-            if (isFormat1(value)) {
-                try {
-                    if (encryptor.keyIdOf(value.asBinary().getData()).equals(dataKeyId)) {
-                        count[0]++;
-                    }
-                } catch (FieldEncryptionException e) {
-                    // a malformed value carries no key
+        MongoDatabase database = databaseFactory.getMongoDatabase();
+        for (String name : database.listCollections().filter(eq("type", "collection")).map(info -> info
+                .getString("name")).into(new ArrayList<>())) {
+            if (name.startsWith("system.")) {
+                continue;
+            }
+            try (MongoCursor<BsonDocument> cursor = database.getCollection(name, BsonDocument.class).find()
+                    .batchSize(batchSize).cursor()) {
+                while (cursor.hasNext()) {
+                    visitAll(cursor.next(), value -> {
+                        if (carriesKey(value, dataKeyId)) {
+                            count[0]++;
+                        }
+                    });
                 }
             }
-        });
+        }
         return count[0];
+    }
+
+    private boolean carriesKey(BsonValue value, UUID dataKeyId) {
+        if (!isFormat1(value)) {
+            return false;
+        }
+        try {
+            return encryptor.keyIdOf(value.asBinary().getData()).equals(dataKeyId);
+        } catch (FieldEncryptionException e) {
+            return false; // a malformed value carries no key
+        }
+    }
+
+    private static void visitAll(BsonValue value, Consumer<BsonValue> visitor) {
+        if (value.isDocument()) {
+            value.asDocument().values().forEach(child -> visitAll(child, visitor));
+        } else if (value.isArray()) {
+            value.asArray().forEach(element -> visitAll(element, visitor));
+        } else {
+            visitor.accept(value);
+        }
     }
 
     private void migrate(String collectionName, Map<String, List<EncryptedFieldLocation>> byTop,

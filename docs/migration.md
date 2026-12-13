@@ -18,6 +18,9 @@ needed, and writes it back with a filter on `_id` and on the value it read. If s
 document in between, the filter does not match; the value counts as skipped and is picked up by
 the next run.
 
+The filter contains the old value. For a value still in plaintext, the server's slow query log or
+profiler can record it; check their settings before the first run.
+
 A run only touches values that are not in their final state yet, so it can be repeated as often as
 you like and resumed after it was stopped. Several instances can run it at the same time. A value
 that cannot be read (wrong key, damaged) is left as it is and counted as failed. The migration never
