@@ -10,7 +10,7 @@ needs (for example write access to the database), and a way to reproduce it if y
 
 ## Supported versions
 
-Fixes go into the latest 1.0.x release.
+Fixes go into the latest 1.1.x release.
 
 ## Scope
 
