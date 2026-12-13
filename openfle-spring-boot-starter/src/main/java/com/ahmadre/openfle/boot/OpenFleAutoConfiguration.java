@@ -18,6 +18,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -59,6 +60,15 @@ public final class OpenFleAutoConfiguration {
     static FieldEncryptionConversionsPostProcessor openFleConversionsPostProcessor(
             ObjectProvider<EncryptedFieldConverterFactory> factory) {
         return new FieldEncryptionConversionsPostProcessor(factory::getObject);
+    }
+
+    /** Static, and finds the encrypted fields only at the first write, for the same reason. */
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "openfle", name = "write-guard", havingValue = "true", matchIfMissing = true)
+    static OpenFleWriteGuardPostProcessor openFleWriteGuardPostProcessor(
+            ObjectProvider<MongoMappingContext> mappingContext) {
+        return new OpenFleWriteGuardPostProcessor(mappingContext);
     }
 
     @Bean

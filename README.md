@@ -42,16 +42,18 @@ Read these before you rely on OpenFLE:
 2. Whether a field is set, and roughly how long its value is, stays visible.
 3. Encrypted fields cannot be queried.
 4. Only the blocking stack is supported, not `ReactiveMongoTemplate`.
-5. Paths where Spring Data calls no converter are not covered: aggregation pipelines, `@Query`
-   with a string, direct driver calls and raw `Document` objects. Use the `FieldEncryptor` bean
-   there.
+5. Spring Data calls no converter in aggregation pipelines, `@Query` with a string, direct
+   driver calls and on raw `Document` objects. Encrypt values there with the `FieldEncryptor`
+   bean. The starter's write guard refuses an unencrypted value for an encrypted field on these
+   paths as long as they go through the application's `MongoClient`. It does not see
+   `runCommand`, aggregations with `$out` or `$merge`, client-level bulk writes or other clients.
 6. OpenFLE finds encrypted fields by starting at the `@Document` types and following the
    declared types of their fields, including `@Unwrapped` types with their prefix. It does not
    find fields of an entity without `@Document`, fields of a subtype that a field does not
    declare, or fields below the first level of a type that contains itself (a tree of nodes, for
-   example). Such fields are still encrypted, but they
-   are neither checked at startup nor migrated. `retireDataKey` is not affected: it reads every
-   collection before it deletes a key.
+   example). Such fields are still encrypted when Spring Data writes them, but they are not
+   checked at startup, not migrated and not covered by the write guard. `retireDataKey` is not
+   affected: it reads every collection before it deletes a key.
 
 [docs/threat-model.md](docs/threat-model.md) says what OpenFLE protects against and what it does
 not.

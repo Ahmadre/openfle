@@ -36,12 +36,14 @@ only the database sees ciphertext; someone who controls the application sees eve
 - Conclusions from metadata. Whether a field is set, and roughly how long its value is, stays
   visible.
 - Deleting values or keys by someone who can write to the database.
-- Writes on paths where Spring Data calls no converter: aggregation pipelines, `@Query` with a
-  string, direct driver calls and raw `Document` objects. Such values stay in plaintext unless the
-  application encrypts them with the `FieldEncryptor` bean.
+- Writes the write guard does not see: `runCommand`, aggregations with `$out` or `$merge`,
+  client-level bulk writes, clients other than the application's `MongoClient`, and every write
+  with `openfle.write-guard=false`. Values written there stay in plaintext unless the application
+  encrypts them with the `FieldEncryptor` bean.
 - Fields OpenFLE does not find: fields of an entity without `@Document`, fields of a subtype that
   a field does not declare, and fields below the first level of a type that contains itself. They
-  are encrypted when Spring Data writes them, but neither checked at startup nor migrated.
+  are encrypted when Spring Data writes them, but not checked at startup, not migrated and not
+  covered by the write guard.
 - Plaintext from before the migration. Backups, the oplog and the database's logs keep the values
   that were stored in plaintext. The migration filters each update on the value it read, so the
   server's slow query log or profiler can record that plaintext once more.

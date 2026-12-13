@@ -79,6 +79,7 @@ Without annotated fields OpenFLE does nothing and needs no key.
 | `openfle.plaintext-read` | `reject` | `reject` fails on a plaintext value in an encrypted field, `accept` reads it. Use `accept` only while migrating. |
 | `openfle.migrate-on-startup` | `true` | Encrypt plaintext (only with `plaintext-read=accept`), convert old formats and re-encrypt values under old data keys at startup |
 | `openfle.rewrap-on-startup` | `true` | Wrap data keys again under the active master key at startup |
+| `openfle.write-guard` | `true` | Refuse writes through the application's `MongoClient` that would put anything but an OpenFLE value or `null` into an encrypted field |
 | `openfle.migration-batch-size` | `200` | Documents per batch read during the migration |
 
 ## What happens at startup
@@ -125,6 +126,7 @@ plaintext. A `$jsonSchema` rule that requires `bsonType: "string"` for such a fi
 | Any other query on the field | `EncryptedFieldNotQueryableException` naming field and operator |
 | Read a value encrypted by OpenFLE | decrypted |
 | Read a plaintext value | `PlaintextRejectedException`, or the value with `plaintext-read=accept` |
+| Write anything else into an encrypted field, on any path | `UnencryptedWriteException` naming collection and field |
 
 A query on an encrypted field would otherwise never match, because every encryption of the same
 plaintext gives a different value. The exception makes that visible.
@@ -132,6 +134,16 @@ plaintext gives a different value. The exception makes that visible.
 Spring Data calls no converter in aggregation pipelines, in `@Query` with a string, in direct
 driver calls and on raw `Document` objects. Encrypt and decrypt there with the `FieldEncryptor`
 bean, using the same field name.
+
+The starter puts the application's `MongoClient` behind a write guard. Before anything goes to
+MongoDB, it looks at every insert, replacement, update, update pipeline and bulk write, and at the
+filter of an upsert, whose equality conditions MongoDB copies into the new document. It uses the
+field names as stored: `@Field` names, the prefixes of `@Unwrapped`, map keys and array positions.
+At an encrypted field it lets through an OpenFLE value, `null` and `$unset`, `$pull`, `$pullAll`
+and `$pop`. Anything else ends in `UnencryptedWriteException`, before the write. It does not see
+`runCommand`, aggregations with `$out` or `$merge`, or client-level bulk writes.
+`openfle.write-guard=false` turns it off. For a client of your own, wrap it with
+`new EncryptedFieldWriteGuard(locations).guard(client)`.
 
 ## Health and actuator
 
