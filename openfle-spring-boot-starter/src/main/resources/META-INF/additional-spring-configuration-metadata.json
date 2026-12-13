@@ -1,0 +1,24 @@
+{
+  "properties": [
+    {
+      "name": "openfle.master-keys[].value",
+      "type": "java.lang.String",
+      "description": "Master key as standard Base64 of exactly 32 bytes. Spaces and line breaks at either end are ignored. Take it from a secret store or an environment variable, never from a file in the repository."
+    }
+  ],
+  "hints": [
+    {
+      "name": "openfle.plaintext-read",
+      "values": [
+        {
+          "value": "reject",
+          "description": "Reading a plaintext value from an encrypted field fails."
+        },
+        {
+          "value": "accept",
+          "description": "Plaintext values are read as they are. Only while existing data is being migrated."
+        }
+      ]
+    }
+  ]
+}

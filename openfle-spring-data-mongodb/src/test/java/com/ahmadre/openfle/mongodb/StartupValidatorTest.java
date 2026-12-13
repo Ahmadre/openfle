@@ -84,6 +84,19 @@ class StartupValidatorTest {
     }
 
     @Test
+    void validate_withoutKeyEncryptor_namesTheProperty_evenWhenTheConverterNeedsTheMissingKey() {
+        var conversions = new MongoCustomConversions(List.of());
+        new FieldEncryptionConversionsPostProcessor(new EncryptedFieldConverterFactory(() -> {
+            throw new IllegalStateException("no FieldEncryptor without a master key");
+        }, PlaintextRead.REJECT, List::of)).postProcessAfterInitialization(conversions, "conversions");
+        var validator = new StartupValidator(EncryptedFieldScannerTest.context(Account.class), conversions, () -> null, store);
+
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(FieldEncryptionConfigurationException.class)
+                .hasMessageContaining("openfle.master-keys");
+    }
+
+    @Test
     void validate_whenKeyEncryptorCannotRoundTrip_fails() {
         KeyEncryptor broken = new KeyEncryptor() {
             @Override

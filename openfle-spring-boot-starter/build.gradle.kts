@@ -7,4 +7,27 @@ description = "OpenFLE Spring Boot starter: configures OpenFLE for Spring Data M
 dependencies {
     api(project(":openfle-spring-data-mongodb"))
     implementation(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
+    api("org.springframework.boot:spring-boot-autoconfigure")
+    // Health indicator and the masking of key values in actuator endpoints, used only when present.
+    compileOnly("org.springframework.boot:spring-boot-health")
+    compileOnly("org.springframework.boot:spring-boot-actuator")
+    // Annotations on Boot's Health class; without them javac warns, and warnings fail the build.
+    compileOnly("com.fasterxml.jackson.core:jackson-annotations")
+
+    annotationProcessor(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
+    annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
+
+    testImplementation("org.springframework.boot:spring-boot-starter-data-mongodb")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-health")
+    testImplementation("org.springframework.boot:spring-boot-actuator")
+    testImplementation("tools.jackson.core:jackson-databind")
+    testImplementation(platform(libs.testcontainers.bom))
+    testImplementation("org.testcontainers:testcontainers-mongodb")
+}
+
+tasks.named<JavaCompile>("compileJava") {
+    // The configuration processor looks only at @ConfigurationProperties; javac would warn that nothing claimed
+    // the other annotations, and warnings fail the build.
+    options.compilerArgs.add("-Xlint:-processing")
 }

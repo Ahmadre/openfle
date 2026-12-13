@@ -61,16 +61,16 @@ public final class StartupValidator {
         if (locations.isEmpty()) {
             return locations;
         }
-        for (EncryptedFieldLocation location : locations) {
-            checkType(location);
-            checkWiring(location);
-        }
+        locations.forEach(StartupValidator::checkType);
+        // The key comes before the wiring: without a key the converter cannot be built, and that must not be
+        // reported as a wiring problem.
         KeyEncryptor encryptor = keyEncryptor.get();
         if (encryptor == null) {
             throw new FieldEncryptionConfigurationException("There are encrypted fields (" + locations.get(0).owner()
                     .getName() + "." + locations.get(0).property() + " and others) but no master key; set"
                     + " openfle.master-keys or provide a KeyEncryptor bean");
         }
+        locations.forEach(this::checkWiring);
         checkRoundTrip(encryptor);
         checkStoredKeys(encryptor);
         return locations;

@@ -5,6 +5,7 @@
 package com.ahmadre.openfle.mongodb;
 
 import java.util.Objects;
+import java.util.function.Supplier;
 import org.springframework.beans.factory.BeanInitializationException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.data.convert.PropertyValueConversions;
@@ -17,10 +18,21 @@ import org.springframework.data.mongodb.core.convert.MongoCustomConversions;
  */
 public final class FieldEncryptionConversionsPostProcessor implements BeanPostProcessor {
 
-    private final EncryptedFieldConverterFactory factory;
+    private final Supplier<EncryptedFieldConverterFactory> factory;
 
     /** @param factory the factory for annotated fields */
     public FieldEncryptionConversionsPostProcessor(EncryptedFieldConverterFactory factory) {
+        Objects.requireNonNull(factory, "factory");
+        this.factory = () -> factory;
+    }
+
+    /**
+     * For a post-processor that is created before the rest of the application context: the factory is asked for only
+     * when the first {@link MongoCustomConversions} bean arrives.
+     *
+     * @param factory supplies the factory for annotated fields
+     */
+    public FieldEncryptionConversionsPostProcessor(Supplier<EncryptedFieldConverterFactory> factory) {
         this.factory = Objects.requireNonNull(factory, "factory");
     }
 
@@ -41,7 +53,7 @@ public final class FieldEncryptionConversionsPostProcessor implements BeanPostPr
                     + " OpenFle.chain(factory, existing) in a SimplePropertyValueConversions");
         }
         if (!OpenFle.isChained(simple.getConverterFactory())) {
-            simple.setConverterFactory(OpenFle.chain(factory, simple.getConverterFactory()));
+            simple.setConverterFactory(OpenFle.chain(factory.get(), simple.getConverterFactory()));
         }
     }
 }
