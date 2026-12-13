@@ -113,8 +113,9 @@ public final class DataKeys {
     }
 
     /**
-     * Wraps every data key that is not under the active master key again with the active one. Each change is
-     * bound to the wrapped value it replaces, so instances running this at once do not interfere.
+     * Wraps every data key that is not under the active master key, or not under its newest version
+     * ({@link KeyEncryptor#isCurrent}), again with the active one. Each change is bound to the wrapped value it
+     * replaces, so instances running this at once do not interfere.
      *
      * @return how many keys this call wrapped again
      */
@@ -122,7 +123,7 @@ public final class DataKeys {
         String activeId = encryptor.activeId();
         int moved = 0;
         for (StoredDataKey key : store.findAll()) {
-            if (key.masterKeyId().equals(activeId)) {
+            if (key.masterKeyId().equals(activeId) && encryptor.isCurrent(key.masterKeyId(), key.wrapped())) {
                 continue;
             }
             byte[] aad = wrapAad(key.id(), key.scope());

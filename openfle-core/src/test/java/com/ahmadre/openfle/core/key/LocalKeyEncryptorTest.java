@@ -69,6 +69,12 @@ class LocalKeyEncryptorTest {
     }
 
     @Test
+    void isCurrent_isTrueForEveryWrapping_becauseLocalKeysHaveNoVersions() {
+        assertThat(encryptor.isCurrent("m1", encryptor.wrap(DATA_KEY, AAD))).isTrue();
+        assertThat(encryptor.isCurrent("m2", new byte[0])).isTrue();
+    }
+
+    @Test
     void activeIdAndKnownIds_reflectConstructor() {
         var two = new LocalKeyEncryptor(Map.of("m1", MASTER, "m2", filled(32, 0x22)), "m2");
 

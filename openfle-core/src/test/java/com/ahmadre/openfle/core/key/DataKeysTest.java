@@ -159,6 +159,38 @@ class DataKeysTest {
     }
 
     @Test
+    void rewrapAll_rewrapsKeysTheEncryptorCallsOutdated() {
+        var outdated = keys.active("a").id();
+        var current = keys.active("b").id();
+        byte[] outdatedWrapping = store.findById(outdated).orElseThrow().wrapped();
+        byte[] currentWrapping = store.findById(current).orElseThrow().wrapped();
+        var encryptor = new VersionedEncryptor(new LocalKeyEncryptor(Map.of("old", OLD), "old"), outdatedWrapping);
+        var versioned = new DataKeys(store, encryptor, TTL, clock);
+
+        assertThat(versioned.rewrapAll()).isEqualTo(1);
+
+        var stored = store.findById(outdated).orElseThrow();
+        assertThat(stored.wrapped()).isNotEqualTo(outdatedWrapping);
+        assertThat(stored.masterKeyId()).isEqualTo("old");
+        assertThat(stored.rewrappedAt()).isEqualTo(clock.instant());
+        assertThat(store.findById(current).orElseThrow().wrapped()).isEqualTo(currentWrapping);
+        assertThat(encryptor.askedAbout).contains("old");
+        assertThat(versioned.rewrapAll()).isZero();
+        assertThat(keysWith("old").byId(outdated)).isNotNull();
+    }
+
+    @Test
+    void rewrapAll_leavesCurrentKeysAlone() {
+        var id = keys.active("default").id();
+        byte[] wrapping = store.findById(id).orElseThrow().wrapped();
+        var encryptor = new VersionedEncryptor(new LocalKeyEncryptor(Map.of("old", OLD), "old"), new byte[0]);
+
+        assertThat(new DataKeys(store, encryptor, TTL, clock).rewrapAll()).isZero();
+        assertThat(store.findById(id).orElseThrow().wrapped()).isEqualTo(wrapping);
+        assertThat(store.findById(id).orElseThrow().rewrappedAt()).isNull();
+    }
+
+    @Test
     void delete_ofActiveKey_isRefused() {
         var id = keys.active("default").id();
 
@@ -364,6 +396,45 @@ class DataKeysTest {
         public synchronized byte[] unwrap(String masterKeyId, byte[] wrapped, byte[] aad) {
             unwraps++;
             return delegate.unwrap(masterKeyId, wrapped, aad);
+        }
+    }
+
+    /** Calls exactly one wrapped value outdated, like a key service after a key version change. */
+    static final class VersionedEncryptor implements KeyEncryptor {
+
+        private final KeyEncryptor delegate;
+        private final byte[] outdated;
+        private final List<String> askedAbout = new ArrayList<>();
+
+        VersionedEncryptor(KeyEncryptor delegate, byte[] outdated) {
+            this.delegate = delegate;
+            this.outdated = outdated;
+        }
+
+        @Override
+        public String activeId() {
+            return delegate.activeId();
+        }
+
+        @Override
+        public java.util.Set<String> knownIds() {
+            return delegate.knownIds();
+        }
+
+        @Override
+        public byte[] wrap(byte[] dataKey, byte[] aad) {
+            return delegate.wrap(dataKey, aad);
+        }
+
+        @Override
+        public byte[] unwrap(String masterKeyId, byte[] wrapped, byte[] aad) {
+            return delegate.unwrap(masterKeyId, wrapped, aad);
+        }
+
+        @Override
+        public synchronized boolean isCurrent(String masterKeyId, byte[] wrapped) {
+            askedAbout.add(masterKeyId);
+            return !Arrays.equals(wrapped, outdated);
         }
     }
 
