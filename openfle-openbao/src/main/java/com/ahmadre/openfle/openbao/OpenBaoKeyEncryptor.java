@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -39,6 +40,8 @@ public final class OpenBaoKeyEncryptor implements KeyEncryptor {
 
     private static final Pattern CIPHERTEXT = Pattern.compile("vault:v([1-9][0-9]{0,8}):[A-Za-z0-9+/]+={0,2}");
     private static final int DATA_KEY_BYTES = 32;
+    /** Transit key types with a 256-bit key that take associated data. No 128-bit key, no asymmetric key. */
+    private static final List<String> KEY_TYPES = List.of("aes256-gcm96", "chacha20-poly1305", "xchacha20-poly1305");
 
     private final OpenBaoClient client;
     private final String mount;
@@ -157,7 +160,14 @@ public final class OpenBaoKeyEncryptor implements KeyEncryptor {
     private synchronized int latestVersion() {
         Instant now = clock.instant();
         if (latestVersionUntil == null || !now.isBefore(latestVersionUntil)) {
-            JsonNode version = client.get(mount + "/keys/" + keyName).path("data").path("latest_version");
+            JsonNode key = client.get(mount + "/keys/" + keyName).path("data");
+            JsonNode type = key.path("type");
+            if (!type.isString() || !KEY_TYPES.contains(type.asString())) {
+                throw new FieldEncryptionException("OpenBao key " + id + " at " + client.address() + " is of type "
+                        + (type.isString() ? type.asString() : "unknown") + "; OpenFLE wraps data keys only with a"
+                        + " 256-bit key of type " + String.join(", ", KEY_TYPES));
+            }
+            JsonNode version = key.path("latest_version");
             if (!version.canConvertToInt() || version.asInt() < 1) {
                 throw new FieldEncryptionException("OpenBao at " + client.address() + " gave no key version for "
                         + id);

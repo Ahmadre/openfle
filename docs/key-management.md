@@ -178,6 +178,8 @@ bao secrets enable transit
 bao write -f transit/keys/my-app type=aes256-gcm96
 ```
 
+OpenFLE accepts only the key types `aes256-gcm96`, `chacha20-poly1305` and
+`xchacha20-poly1305`; with any other type the check at startup fails and names the type.
 Leave `exportable` and `allow_plaintext_backup` off. Give the application a policy with exactly
 what OpenFLE needs and nothing else:
 
