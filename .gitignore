@@ -9,3 +9,6 @@ out/
 
 # jqwik keeps failed samples here
 .jqwik-database
+
+# Python byte code
+__pycache__/
