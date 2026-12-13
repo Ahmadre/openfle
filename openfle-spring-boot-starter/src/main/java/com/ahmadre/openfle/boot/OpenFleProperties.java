@@ -17,6 +17,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -52,6 +53,12 @@ public class OpenFleProperties {
 
     /** Documents per batch read during the migration. */
     private int migrationBatchSize = 200;
+
+    /**
+     * Data keys that are never used again, neither to encrypt nor to read, whatever the key collection says. For a
+     * data key that was exposed: revoke it after the migration has moved its values to a new key.
+     */
+    private List<UUID> revokedDataKeys = new ArrayList<>();
 
     /** OpenBao Transit as key service; used when {@code openfle.openbao.address} is set. */
     private final OpenBao openbao = new OpenBao();
@@ -118,6 +125,14 @@ public class OpenFleProperties {
 
     public void setMigrationBatchSize(int migrationBatchSize) {
         this.migrationBatchSize = migrationBatchSize;
+    }
+
+    public List<UUID> getRevokedDataKeys() {
+        return revokedDataKeys;
+    }
+
+    public void setRevokedDataKeys(List<UUID> revokedDataKeys) {
+        this.revokedDataKeys = revokedDataKeys;
     }
 
     public OpenBao getOpenbao() {

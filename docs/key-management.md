@@ -136,6 +136,24 @@ Other instances keep the active key in their cache for up to `openfle.key-cache-
 with the old key during that time. In an application with several instances, wait that long after
 step 1, run the migration once more, and retire the key then.
 
+### When the data key was exposed
+
+Two more steps keep an exposed key out of use for good, independent of what the key collection
+says about it:
+
+1. Add its id to `openfle.revoked-data-keys`. OpenFLE then never encrypts with it, demotes it if
+   the key collection names it as active, and refuses to read values under it
+   (`RevokedDataKeyException`). Do this after the migration has moved its values to the new
+   key:
+
+   ```properties
+   openfle.revoked-data-keys[0]=1b4e28ba-2fa1-41d2-883f-0016d3cca427
+   ```
+
+2. Rotate the master key and remove the old one (section 2). With OpenBao: rotate the Transit
+   key, run `KeyRotation.rewrapDataKeys()` and raise `min_decryption_version`. A copy of the old
+   key document can then no longer be unwrapped at all.
+
 ## 4. When a key is lost
 
 If a master key is lost, the data keys wrapped under it cannot be unwrapped, and every value they
@@ -150,6 +168,10 @@ This can be used on purpose. Give a kind of data a key scope of its own. To eras
 without running the migration in between. `DataKeys.delete` refuses an active key but does not
 count the values that still use the key; every one of them becomes unreadable. Instances that
 still hold the old key in their cache can read for up to `openfle.key-cache-ttl` longer.
+
+A backup of the key collection brings the key back as long as its master key is configured. If
+the erasure must be final, add the id to `openfle.revoked-data-keys` and rotate the master key
+(section 2).
 
 If a master key may have leaked, rotate it (section 2). Rotation keeps the data keys, so if the
 database may have been copied together with the leaked master key, rotate the data keys as well

@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -159,6 +160,33 @@ class DataKeysTest {
         keys.byId(second);
 
         assertThat(keys.cachedEntries()).isEqualTo(1);
+    }
+
+    @Test
+    void active_whenTheStoreNamesARevokedKeyAsActive_demotesIt_andEncryptsWithANewKey() {
+        UUID exposed = keys.active("default").id();
+        var restored = new InMemoryDataKeyStore();
+        restored.insertActive(store.findById(exposed).orElseThrow());
+        var revoking = new DataKeys(restored, new LocalKeyEncryptor(Map.of("old", OLD), "old"), TTL, clock,
+                Set.of(exposed));
+
+        UUID used = revoking.active("default").id();
+
+        assertThat(used).isNotEqualTo(exposed);
+        assertThat(restored.findById(exposed).orElseThrow().state()).isEqualTo(StoredDataKey.State.DECRYPT_ONLY);
+        assertThat(restored.findActive("default").orElseThrow().id()).isEqualTo(used);
+    }
+
+    @Test
+    void byId_ofARevokedKey_fails_namingTheId_andAnotherKeyStaysReadable() {
+        UUID exposed = keys.active("default").id();
+        UUID other = keys.active("other").id();
+        var revoking = new DataKeys(store, new LocalKeyEncryptor(Map.of("old", OLD), "old"), TTL, clock,
+                Set.of(exposed));
+
+        assertThatThrownBy(() -> revoking.byId(exposed)).isInstanceOf(RevokedDataKeyException.class)
+                .hasMessageContaining(exposed.toString());
+        assertThat(revoking.byId(other).id()).isEqualTo(other);
     }
 
     @Test

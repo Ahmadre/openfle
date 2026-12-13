@@ -75,6 +75,7 @@ Without annotated fields OpenFLE does nothing and needs no key.
 | `openfle.active-master-key` | the only key | Id of the master key that wraps data keys. Required with more than one key. |
 | `openfle.key-collection` | `openfle_keys` | Collection that holds the wrapped data keys |
 | `openfle.key-cache-ttl` | `5m` | How long unwrapped data keys stay in memory |
+| `openfle.revoked-data-keys` | empty | Data key ids that are never used to encrypt or read, whatever the key collection says ([key management](key-management.md#when-the-data-key-was-exposed)) |
 | `openfle.plaintext-read` | `reject` | `reject` fails on a plaintext value in an encrypted field, `accept` reads it. Use `accept` only while migrating. |
 | `openfle.migrate-on-startup` | `true` | Encrypt plaintext (only with `plaintext-read=accept`), convert old formats and re-encrypt values under old data keys at startup |
 | `openfle.rewrap-on-startup` | `true` | Wrap data keys again under the active master key at startup |

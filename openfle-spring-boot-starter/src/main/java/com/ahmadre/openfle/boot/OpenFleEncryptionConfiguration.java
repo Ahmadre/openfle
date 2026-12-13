@@ -13,6 +13,7 @@ import com.ahmadre.openfle.mongodb.EncryptedFieldScanner;
 import com.ahmadre.openfle.mongodb.FieldMigrator;
 import com.ahmadre.openfle.mongodb.KeyRotation;
 import java.time.Clock;
+import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -29,7 +30,8 @@ class OpenFleEncryptionConfiguration {
     @Bean
     @ConditionalOnMissingBean
     DataKeys openFleDataKeys(DataKeyStore store, KeyEncryptor keyEncryptor, OpenFleProperties properties) {
-        return new DataKeys(store, keyEncryptor, properties.getKeyCacheTtl(), Clock.systemUTC());
+        return new DataKeys(store, keyEncryptor, properties.getKeyCacheTtl(), Clock.systemUTC(),
+                Set.copyOf(properties.getRevokedDataKeys()));
     }
 
     @Bean
