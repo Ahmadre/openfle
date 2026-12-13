@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.mongodb.sample.Account;
+import com.ahmadre.openfle.mongodb.sample.Patient;
 import java.util.List;
 import org.bson.BsonBinary;
 import org.bson.BsonDocument;
@@ -146,6 +147,19 @@ class EncryptedFieldWriteGuardTest {
             assertThatCode(() -> guard.checkUpsertFilter("accounts", doc(filter))).as(filter)
                     .doesNotThrowAnyException();
         }
+    }
+
+    @Test
+    void aFieldOfAnUnwrappedType_isGuardedUnderItsStoredName() {
+        var patients = new EncryptedFieldWriteGuard(
+                () -> new EncryptedFieldScanner().scan(EncryptedFieldScannerTest.context(Patient.class)));
+
+        assertThatThrownBy(() -> patients.checkUpdate("patients", doc("{'$set': {'ins_number': 'x'}}")))
+                .isInstanceOf(UnencryptedWriteException.class).hasMessageContaining("ins_number");
+        assertThatThrownBy(() -> patients.checkDocument("patients", doc("{'_id': 1, 'ins_number': 'x'}")))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatCode(() -> patients.checkUpdate("patients", doc("{'$set': {'ins_number': " + BIN + "}}")))
+                .doesNotThrowAnyException();
     }
 
     @Test

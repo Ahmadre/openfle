@@ -42,7 +42,8 @@ only the database sees ciphertext; someone who controls the application sees eve
   encrypts them with the `FieldEncryptor` bean.
 - Fields OpenFLE does not find: fields of an entity without `@Document`, fields of a subtype that
   a field does not declare, and fields below the first level of a type that contains itself. They
-  are encrypted when Spring Data writes them, but neither checked at startup nor migrated.
+  are encrypted when Spring Data writes them, but not checked at startup, not migrated and not
+  covered by the write guard.
 - Plaintext from before the migration. Backups, the oplog and the database's logs keep the values
   that were stored in plaintext. The migration filters each update on the value it read, so the
   server's slow query log or profiler can record that plaintext once more.
