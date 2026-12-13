@@ -1,0 +1,279 @@
+/*
+ * Copyright (c) 2026 - Rebar Ahmad
+ * SPDX-License-Identifier: MIT
+ */
+package com.ahmadre.openfle.core.key;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ahmadre.openfle.core.AuthenticationFailedException;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.Test;
+
+class DataKeysTest {
+
+    private static final byte[] OLD = filled(32, 0x01);
+    private static final byte[] NEW = filled(32, 0x02);
+    private static final Duration TTL = Duration.ofMinutes(5);
+    private static final byte[] NONCE = filled(24, 0x07);
+    private static final byte[] AAD = "field".getBytes(StandardCharsets.UTF_8);
+
+    private final MutableClock clock = new MutableClock(Instant.parse("2026-12-13T10:00:00Z"));
+    private final InMemoryDataKeyStore store = new InMemoryDataKeyStore();
+    private final DataKeys keys = keysWith("old");
+
+    @Test
+    void active_onFirstUse_createsAndStoresWrappedKey() {
+        var resolved = keys.active("default");
+
+        var stored = store.findById(resolved.id()).orElseThrow();
+        assertThat(stored.scope()).isEqualTo("default");
+        assertThat(stored.state()).isEqualTo(StoredDataKey.State.ACTIVE);
+        assertThat(stored.masterKeyId()).isEqualTo("old");
+        assertThat(stored.wrapped()).hasSize(72);
+        assertThat(stored.createdAt()).isEqualTo(clock.instant());
+        assertThat(stored.rewrappedAt()).isNull();
+        assertThat(keys.active("default").id()).isEqualTo(resolved.id());
+    }
+
+    @Test
+    void active_calledBy16ThreadsAtOnce_yieldsOneKey() throws Exception {
+        var ids = runConcurrently(16, () -> keys.active("default").id());
+
+        assertThat(new HashSet<>(ids)).hasSize(1);
+        assertThat(store.findAll()).hasSize(1);
+    }
+
+    @Test
+    void active_ofTwoScopes_yieldsTwoKeys() {
+        assertThat(keys.active("a").id()).isNotEqualTo(keys.active("b").id());
+        assertThat(store.findAll()).hasSize(2);
+    }
+
+    @Test
+    void byId_ofKeyFromOtherInstance_decryptsItsValues() {
+        var resolved = keys.active("default");
+        byte[] sealed = resolved.aead().seal(NONCE, AAD, AAD);
+
+        var other = keysWith("old").byId(resolved.id());
+
+        assertThat(other.aead().open(NONCE, sealed, AAD)).isEqualTo(AAD);
+    }
+
+    @Test
+    void byId_ofUnknownId_throwsWithTheId() {
+        UUID id = UUID.fromString("0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0");
+
+        assertThatThrownBy(() -> keys.byId(id))
+                .isInstanceOf(UnknownDataKeyException.class)
+                .hasMessageContaining(id.toString())
+                .satisfies(e -> assertThat(((UnknownDataKeyException) e).id()).isEqualTo(id));
+    }
+
+    @Test
+    void byId_withUnknownMasterKey_throwsUnknownMasterKey() {
+        var id = keys.active("default").id();
+
+        assertThatThrownBy(() -> keysWith(Map.of("new", NEW), "new").byId(id))
+                .isInstanceOf(UnknownMasterKeyException.class);
+    }
+
+    @Test
+    void rotate_demotesOldKey_andCreatesNewActive() {
+        var old = keys.active("default").id();
+
+        UUID fresh = keys.rotate("default");
+
+        assertThat(fresh).isNotEqualTo(old);
+        assertThat(store.findById(old).orElseThrow().state()).isEqualTo(StoredDataKey.State.DECRYPT_ONLY);
+        assertThat(store.findActive("default").orElseThrow().id()).isEqualTo(fresh);
+        assertThat(keys.active("default").id()).isEqualTo(fresh);
+    }
+
+    @Test
+    void rotate_withoutExistingKey_createsActive() {
+        UUID fresh = keys.rotate("default");
+
+        assertThat(store.findActive("default").orElseThrow().id()).isEqualTo(fresh);
+    }
+
+    @Test
+    void rotate_keepsOldKeyReadable() {
+        var old = keys.active("default");
+        byte[] sealed = old.aead().seal(NONCE, AAD, AAD);
+
+        keys.rotate("default");
+
+        assertThat(keysWith("old").byId(old.id()).aead().open(NONCE, sealed, AAD)).isEqualTo(AAD);
+    }
+
+    @Test
+    void active_afterRotationElsewhere_switchesAfterTtl() {
+        var first = keys.active("default").id();
+        UUID fresh = keysWith("old").rotate("default");
+
+        clock.advance(TTL.minusSeconds(1));
+        assertThat(keys.active("default").id()).isEqualTo(first);
+
+        clock.advance(Duration.ofSeconds(2));
+        assertThat(keys.active("default").id()).isEqualTo(fresh);
+    }
+
+    @Test
+    void rewrapAll_afterMasterKeyChange_movesEveryKey_andSecondRunDoesNothing() {
+        var id = keysWith("old").active("default").id();
+        var rotated = keysWith(Map.of("old", OLD, "new", NEW), "new");
+
+        assertThat(rotated.rewrapAll()).isEqualTo(1);
+        var stored = store.findById(id).orElseThrow();
+        assertThat(stored.masterKeyId()).isEqualTo("new");
+        assertThat(stored.rewrappedAt()).isEqualTo(clock.instant());
+        assertThat(rotated.rewrapAll()).isZero();
+        assertThat(keysWith("new").byId(id)).isNotNull();
+    }
+
+    @Test
+    void rewrapAll_keepsDecryptOnlyState() {
+        var old = keys.active("default").id();
+        keys.rotate("default");
+
+        assertThat(keysWith(Map.of("old", OLD, "new", NEW), "new").rewrapAll()).isEqualTo(2);
+        assertThat(store.findById(old).orElseThrow().state()).isEqualTo(StoredDataKey.State.DECRYPT_ONLY);
+    }
+
+    @Test
+    void delete_ofActiveKey_isRefused() {
+        var id = keys.active("default").id();
+
+        assertThat(keys.delete(id)).isFalse();
+        assertThat(store.findById(id)).isPresent();
+    }
+
+    @Test
+    void delete_ofDecryptOnlyKey_makesItUnreadable() {
+        var id = keys.active("default").id();
+        keys.rotate("default");
+
+        assertThat(keys.delete(id)).isTrue();
+
+        assertThatThrownBy(() -> keys.byId(id)).isInstanceOf(UnknownDataKeyException.class);
+    }
+
+    @Test
+    void byId_withWrappedKeyMovedToOtherScope_fails() {
+        var original = store.findById(keys.active("a").id()).orElseThrow();
+        var forged = new InMemoryDataKeyStore();
+        forged.insertActive(new StoredDataKey(original.id(), "b", StoredDataKey.State.ACTIVE,
+                original.masterKeyId(), original.wrapped(), original.createdAt(), null));
+
+        var reader = new DataKeys(forged, new LocalKeyEncryptor(Map.of("old", OLD), "old"), TTL, clock);
+
+        assertThatThrownBy(() -> reader.byId(original.id())).isInstanceOf(AuthenticationFailedException.class);
+    }
+
+    @Test
+    void byId_withWrappedKeyMovedToOtherId_fails() {
+        var original = store.findById(keys.active("a").id()).orElseThrow();
+        UUID otherId = UUID.randomUUID();
+        var forged = new InMemoryDataKeyStore();
+        forged.insertActive(new StoredDataKey(otherId, "a", StoredDataKey.State.ACTIVE,
+                original.masterKeyId(), original.wrapped(), original.createdAt(), null));
+
+        var reader = new DataKeys(forged, new LocalKeyEncryptor(Map.of("old", OLD), "old"), TTL, clock);
+
+        assertThatThrownBy(() -> reader.byId(otherId)).isInstanceOf(AuthenticationFailedException.class);
+    }
+
+    @Test
+    void wrapAad_isPrefixUuidAndScope() {
+        UUID id = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
+
+        assertThat(DataKeys.wrapAad(id, "ab")).containsExactly(
+                0x46, 0x4C, 0x4B, 0x01,
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+                'a', 'b');
+    }
+
+    private DataKeys keysWith(String masterKeyId) {
+        return keysWith(Map.of(masterKeyId, masterKeyId.equals("old") ? OLD : NEW), masterKeyId);
+    }
+
+    private DataKeys keysWith(Map<String, byte[]> masterKeys, String activeId) {
+        return new DataKeys(store, new LocalKeyEncryptor(masterKeys, activeId), TTL, clock);
+    }
+
+    private static <T> List<T> runConcurrently(int threads, Callable<T> task) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<T>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return task.call();
+                }));
+            }
+            start.countDown();
+            List<T> results = new ArrayList<>();
+            for (Future<T> future : futures) {
+                results.add(future.get());
+            }
+            return results;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private static byte[] filled(int length, int value) {
+        byte[] bytes = new byte[length];
+        Arrays.fill(bytes, (byte) value);
+        return bytes;
+    }
+
+    /** A clock that tests move forward by hand. */
+    static final class MutableClock extends Clock {
+
+        private volatile Instant now;
+
+        MutableClock(Instant start) {
+            this.now = start;
+        }
+
+        void advance(Duration by) {
+            now = now.plus(by);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+}

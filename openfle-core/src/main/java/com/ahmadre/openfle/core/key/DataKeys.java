@@ -1,0 +1,215 @@
+/*
+ * Copyright (c) 2026 - Rebar Ahmad
+ * SPDX-License-Identifier: MIT
+ */
+package com.ahmadre.openfle.core.key;
+
+import com.ahmadre.openfle.core.FieldEncryptionException;
+import com.ahmadre.openfle.core.crypto.Xaes256Gcm;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Finds, creates, rotates and re-wraps data keys and keeps unwrapped ones in memory for a while.
+ *
+ * <p>Unwrapped keys and the active key of each scope are cached for {@code cacheTtl}. After a rotation on another
+ * instance this instance keeps writing with the old key for at most that long; the old key stays readable.
+ * Thread-safe.
+ */
+public final class DataKeys {
+
+    /** A data key ready for use. */
+    public record Resolved(UUID id, Xaes256Gcm aead) {
+    }
+
+    private static final byte[] WRAP_PREFIX = {0x46, 0x4C, 0x4B, 0x01};
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final DataKeyStore store;
+    private final KeyEncryptor encryptor;
+    private final Duration cacheTtl;
+    private final Clock clock;
+    private final ConcurrentHashMap<UUID, Expiring<Resolved>> byId = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Expiring<UUID>> activeByScope = new ConcurrentHashMap<>();
+
+    /**
+     * Creates the key manager.
+     *
+     * @param store where wrapped keys live
+     * @param encryptor wraps and unwraps with the master keys
+     * @param cacheTtl how long unwrapped keys and the active key of a scope stay in memory
+     * @param clock the time source
+     */
+    public DataKeys(DataKeyStore store, KeyEncryptor encryptor, Duration cacheTtl, Clock clock) {
+        this.store = Objects.requireNonNull(store, "store");
+        this.encryptor = Objects.requireNonNull(encryptor, "encryptor");
+        this.cacheTtl = Objects.requireNonNull(cacheTtl, "cacheTtl");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        if (cacheTtl.isNegative()) {
+            throw new IllegalArgumentException("cacheTtl must not be negative");
+        }
+    }
+
+    /**
+     * Returns the active key of a scope and creates one if there is none. When another instance creates one at
+     * the same time, the store keeps only one and this method returns that one.
+     *
+     * @param scope the key scope
+     * @return the active key
+     */
+    public Resolved active(String scope) {
+        Objects.requireNonNull(scope, "scope");
+        Instant now = clock.instant();
+        Expiring<UUID> cached = activeByScope.get(scope);
+        if (cached != null && cached.validAt(now)) {
+            return byId(cached.value());
+        }
+        StoredDataKey key = store.findActive(scope).orElseGet(() -> create(scope));
+        activeByScope.put(scope, new Expiring<>(key.id(), now.plus(cacheTtl)));
+        return resolve(key, now);
+    }
+
+    /**
+     * Returns a key by its id, active or not.
+     *
+     * @param id the key id from a value
+     * @return the key
+     * @throws UnknownDataKeyException if the store has no such key
+     */
+    public Resolved byId(UUID id) {
+        Objects.requireNonNull(id, "id");
+        Instant now = clock.instant();
+        Expiring<Resolved> cached = byId.get(id);
+        if (cached != null && cached.validAt(now)) {
+            return cached.value();
+        }
+        StoredDataKey key = store.findById(id).orElseThrow(() -> new UnknownDataKeyException(id));
+        return resolve(key, now);
+    }
+
+    /**
+     * Makes a new active key for a scope; the old one stays readable in state
+     * {@link StoredDataKey.State#DECRYPT_ONLY}.
+     *
+     * @param scope the key scope
+     * @return the id of the new active key
+     */
+    public UUID rotate(String scope) {
+        Objects.requireNonNull(scope, "scope");
+        store.findActive(scope).ifPresent(old -> store.demote(old.id()));
+        activeByScope.remove(scope);
+        UUID id = create(scope).id();
+        activeByScope.put(scope, new Expiring<>(id, clock.instant().plus(cacheTtl)));
+        return id;
+    }
+
+    /**
+     * Wraps every data key that is not under the active master key again with the active one. Each change is
+     * bound to the wrapped value it replaces, so instances running this at once do not interfere.
+     *
+     * @return how many keys this call wrapped again
+     */
+    public int rewrapAll() {
+        String activeId = encryptor.activeId();
+        int moved = 0;
+        for (StoredDataKey key : store.findAll()) {
+            if (key.masterKeyId().equals(activeId)) {
+                continue;
+            }
+            byte[] aad = wrapAad(key.id(), key.scope());
+            byte[] raw = encryptor.unwrap(key.masterKeyId(), key.wrapped(), aad);
+            try {
+                byte[] wrapped = encryptor.wrap(raw, aad);
+                if (store.replaceWrapping(key.id(), key.wrapped(), activeId, wrapped, clock.instant())) {
+                    moved++;
+                }
+            } finally {
+                Arrays.fill(raw, (byte) 0);
+            }
+        }
+        return moved;
+    }
+
+    /**
+     * Deletes a key that is no longer active. Every value it encrypted becomes unreadable for good.
+     *
+     * @param id the key id
+     * @return {@code false} if there is no such key or it is still active
+     */
+    public boolean delete(UUID id) {
+        Objects.requireNonNull(id, "id");
+        boolean deleted = store.delete(id);
+        if (deleted) {
+            byId.remove(id);
+        }
+        return deleted;
+    }
+
+    /**
+     * Associated data for wrapping a data key: {@code 46 4C 4B 01}, the id (16 bytes, big endian) and the scope in
+     * UTF-8. A wrapped key cannot be moved to another id or scope.
+     *
+     * @param id the key id
+     * @param scope the key scope
+     * @return the associated data
+     */
+    public static byte[] wrapAad(UUID id, String scope) {
+        byte[] scopeBytes = scope.getBytes(StandardCharsets.UTF_8);
+        return ByteBuffer.allocate(WRAP_PREFIX.length + 16 + scopeBytes.length)
+                .put(WRAP_PREFIX)
+                .putLong(id.getMostSignificantBits())
+                .putLong(id.getLeastSignificantBits())
+                .put(scopeBytes)
+                .array();
+    }
+
+    private StoredDataKey create(String scope) {
+        UUID id = UUID.randomUUID();
+        byte[] raw = new byte[Xaes256Gcm.KEY_BYTES];
+        RANDOM.nextBytes(raw);
+        try {
+            byte[] wrapped = encryptor.wrap(raw, wrapAad(id, scope));
+            var key = new StoredDataKey(id, scope, StoredDataKey.State.ACTIVE, encryptor.activeId(), wrapped,
+                    clock.instant(), null);
+            if (store.insertActive(key)) {
+                return key;
+            }
+        } finally {
+            Arrays.fill(raw, (byte) 0);
+        }
+        Optional<StoredDataKey> winner = store.findActive(scope);
+        return winner.orElseThrow(
+                () -> new FieldEncryptionException("No active data key for scope " + scope + " after creating one"));
+    }
+
+    private Resolved resolve(StoredDataKey key, Instant now) {
+        Expiring<Resolved> cached = byId.get(key.id());
+        if (cached != null && cached.validAt(now)) {
+            return cached.value();
+        }
+        byte[] raw = encryptor.unwrap(key.masterKeyId(), key.wrapped(), wrapAad(key.id(), key.scope()));
+        try {
+            var resolved = new Resolved(key.id(), new Xaes256Gcm(raw));
+            byId.put(key.id(), new Expiring<>(resolved, now.plus(cacheTtl)));
+            return resolved;
+        } finally {
+            Arrays.fill(raw, (byte) 0);
+        }
+    }
+
+    private record Expiring<T>(T value, Instant expiresAt) {
+
+        boolean validAt(Instant now) {
+            return now.isBefore(expiresAt);
+        }
+    }
+}
