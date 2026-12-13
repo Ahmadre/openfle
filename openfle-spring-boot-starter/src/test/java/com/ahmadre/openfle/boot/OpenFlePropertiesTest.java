@@ -126,6 +126,12 @@ class OpenFlePropertiesTest {
     }
 
     @Test
+    void bind_theRevokedDataKeysExampleOfTheDocs() throws java.io.IOException {
+        assertThat(bind(example("revoked-data-keys.properties")).getRevokedDataKeys())
+                .containsExactly(java.util.UUID.fromString("1b4e28ba-2fa1-41d2-883f-0016d3cca427"));
+    }
+
+    @Test
     void bind_theOpenBaoExamplesOfTheDocs() throws java.io.IOException {
         OpenFleProperties plain = bind(example("openbao.properties"));
         OpenFleProperties move = bind(example("openbao-move.properties"));
