@@ -13,8 +13,10 @@ import subprocess
 import sys
 
 COLORS = {
-    "light": dict(field="#3F37C9", secret="#B0480E", hole="#FFFFFF", word="#131A2A", accent="#3F37C9"),
-    "dark": dict(field="#AEB4FF", secret="#FDBA74", hole="#0B1020", word="#E9EDF5", accent="#AEB4FF"),
+    "light": dict(field="#3F37C9", secret="#B0480E", word="#131A2A", accent="#3F37C9"),
+    "dark": dict(field="#AEB4FF", secret="#FDBA74", word="#E9EDF5", accent="#AEB4FF"),
+    # one version for every background: at least 4.3:1 on white and on GitHub's dark #0D1117 for the wordmark
+    "universal": dict(field="#6366F1", secret="#E8590C", word="#6B7A90", accent="#6366F1"),
 }
 
 
@@ -36,14 +38,16 @@ def mark(c, cx=128, cy=128, r=34, stroke=3.5):
         a = math.radians(30 + 60 * k)
         parts.append(f'<path d="{hexagon(cx + d * math.cos(a), cy + d * math.sin(a), r - stroke / 2)}" '
                      f'fill="none" stroke="{c["field"]}" stroke-width="{stroke}" stroke-linejoin="round"/>')
+    # the keyhole, a round head and a tapering stem, is cut out of the encrypted field: the background shows through
+    parts.append(f'<mask id="keyhole" maskUnits="userSpaceOnUse" x="0" y="0" width="256" height="256">'
+                 f'<rect width="256" height="256" fill="#FFFFFF"/>'
+                 f'<circle cx="{cx}" cy="{cy - 7}" r="9" fill="#000000"/>'
+                 f'<path d="M{cx - 4.5},{cy - 3} L{cx + 4.5},{cy - 3} L{cx + 7.5},{cy + 17} Q{cx + 8},{cy + 20} '
+                 f'{cx + 5},{cy + 20} L{cx - 5},{cy + 20} Q{cx - 8},{cy + 20} {cx - 7.5},{cy + 17} Z" '
+                 f'fill="#000000"/></mask>')
     # the encrypted field ends exactly where the outlines of the others end, so every gap is the same
     parts.append(f'<path d="{hexagon(cx, cy, r - stroke / 2)}" fill="{c["secret"]}" stroke="{c["secret"]}" '
-                 f'stroke-width="{stroke}" stroke-linejoin="round"/>')
-    # keyhole: a round head and a tapering stem
-    parts.append(f'<circle cx="{cx}" cy="{cy - 7}" r="9" fill="{c["hole"]}"/>')
-    parts.append(f'<path d="M{cx - 4.5},{cy - 3} L{cx + 4.5},{cy - 3} L{cx + 7.5},{cy + 17} Q{cx + 8},{cy + 20} '
-                 f'{cx + 5},{cy + 20} L{cx - 5},{cy + 20} Q{cx - 8},{cy + 20} {cx - 7.5},{cy + 17} Z" '
-                 f'fill="{c["hole"]}"/>')
+                 f'stroke-width="{stroke}" stroke-linejoin="round" mask="url(#keyhole)"/>')
     return "".join(parts)
 
 
@@ -77,7 +81,7 @@ def main():
             f.write(mark_svg(theme))
         render(mark_svg(theme), os.path.join(out, f"openfle-mark-{theme}.png"), 512)
         render(lockup_svg(theme), os.path.join(out, f"openfle-logo-{theme}.png"), 1520)
-    render(mark_svg("light", stroke=7), os.path.join(out, "favicon.png"), 64)
+    render(mark_svg("universal", stroke=7), os.path.join(out, "favicon.png"), 64)
 
 
 if __name__ == "__main__":

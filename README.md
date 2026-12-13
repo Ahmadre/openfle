@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/openfle-logo-dark.png">
-    <img src="docs/images/logo/openfle-logo-light.png" alt="OpenFLE" width="380">
-  </picture>
+  <img src="docs/images/logo/openfle-logo-universal.png" alt="OpenFLE" width="380">
 </p>
 
 # OpenFLE for Spring Data MongoDB
