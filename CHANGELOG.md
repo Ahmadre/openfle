@@ -32,13 +32,13 @@ unchanged.
 - In an update, an encrypted field takes only `1` and `true` besides a `String` or `byte[]`, the
   operands `Update.unset` and hand-written `$unset` send. Any other number or boolean throws
   `IllegalArgumentException` before anything is sent.
+- `openfle-openbao` accepts only Transit keys of type `aes256-gcm96`, `chacha20-poly1305` or
+  `xchacha20-poly1305`.
 
 ### Fixed
 
 - Fields of an `@Unwrapped` type are found under their stored name with the prefix, so the startup
   check covers them and the migration encrypts and re-encrypts them.
-- `openfle-openbao` accepts only Transit keys of type `aes256-gcm96`, `chacha20-poly1305` or
-  `xchacha20-poly1305`.
 - `DataKeys` drops expired entries from its caches the next time it asks the store, so an
   unwrapped data key is not kept in memory longer than the cache time.
 
