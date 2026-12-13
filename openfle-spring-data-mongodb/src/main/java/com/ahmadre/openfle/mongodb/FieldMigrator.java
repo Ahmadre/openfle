@@ -44,6 +44,9 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
  * Brings stored values into their target state: plaintext encrypted, legacy values converted to format 1, values
  * of a data key that is no longer active encrypted again with the active key.
  *
+ * <p>Plaintext is encrypted only while {@link PlaintextRead#ACCEPT} is in effect. With {@link PlaintextRead#REJECT}
+ * a plaintext value is left as it is and counted as failed, just as reading it fails.
+ *
  * <p>Works on raw documents, one cursor per collection sorted by {@code _id} and read in batches, with only the
  * top-level fields that hold encrypted fields. Each change is written with {@code $set} of the top-level field and
  * a filter on {@code _id} and the value read before; if someone wrote in between, the filter does not match and the
@@ -59,6 +62,7 @@ public final class FieldMigrator {
     private static final int REENCRYPTED = 2;
     private static final int SKIPPED = 3;
     private static final int FAILED = 4;
+    private static final int REFUSED = 5;
 
     private final MongoDatabaseFactory databaseFactory;
     private final Map<String, Map<String, List<EncryptedFieldLocation>>> byCollectionAndTop;
@@ -66,10 +70,13 @@ public final class FieldMigrator {
     private final FieldEncryptor encryptor;
     private final List<LegacyValueReader> legacyReaders;
     private final int batchSize;
+    private final PlaintextRead plaintextRead;
     private volatile BiConsumer<String, BsonValue> beforeWrite = (collection, id) -> {
     };
 
     /**
+     * Creates a migrator that leaves plaintext alone, as with {@link PlaintextRead#REJECT}.
+     *
      * @param databaseFactory the database
      * @param locations the encrypted fields, from {@link EncryptedFieldScanner}
      * @param encryptor the field encryptor
@@ -78,6 +85,22 @@ public final class FieldMigrator {
      */
     public FieldMigrator(MongoDatabaseFactory databaseFactory, List<EncryptedFieldLocation> locations,
             FieldEncryptor encryptor, List<LegacyValueReader> legacyReaders, int batchSize) {
+        this(databaseFactory, locations, encryptor, legacyReaders, batchSize, PlaintextRead.REJECT);
+    }
+
+    /**
+     * @param databaseFactory the database
+     * @param locations the encrypted fields, from {@link EncryptedFieldScanner}
+     * @param encryptor the field encryptor
+     * @param legacyReaders readers for values encrypted before OpenFLE
+     * @param batchSize documents per batch read
+     * @param plaintextRead what reading plaintext does; plaintext is encrypted only with
+     *     {@link PlaintextRead#ACCEPT}
+     */
+    public FieldMigrator(MongoDatabaseFactory databaseFactory, List<EncryptedFieldLocation> locations,
+            FieldEncryptor encryptor, List<LegacyValueReader> legacyReaders, int batchSize,
+            PlaintextRead plaintextRead) {
+        this.plaintextRead = Objects.requireNonNull(plaintextRead, "plaintextRead");
         this.databaseFactory = Objects.requireNonNull(databaseFactory, "databaseFactory");
         this.encryptor = Objects.requireNonNull(encryptor, "encryptor");
         this.legacyReaders = List.copyOf(legacyReaders);
@@ -103,12 +126,22 @@ public final class FieldMigrator {
     /** @return what this run did */
     public MigrationReport run() {
         Map<String, long[]> counts = new TreeMap<>();
-        fieldNames.forEach(name -> counts.put(name, new long[5]));
+        fieldNames.forEach(name -> counts.put(name, new long[6]));
         byCollectionAndTop.forEach((collection, byTop) -> migrate(collection, byTop, counts));
         var report = new MigrationReport(counts.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
                 e -> new MigrationReport.Counts(e.getValue()[ENCRYPTED], e.getValue()[CONVERTED],
                         e.getValue()[REENCRYPTED], e.getValue()[SKIPPED], e.getValue()[FAILED]))));
         LOG.info("OpenFLE migration: " + report);
+        String refused = counts.entrySet().stream()
+                .filter(e -> e.getValue()[REFUSED] > 0)
+                .map(e -> e.getKey() + "=" + e.getValue()[REFUSED])
+                .collect(Collectors.joining(", "));
+        if (!refused.isEmpty()) {
+            LOG.warn("OpenFLE migration: encrypted fields hold plaintext that was not encrypted, because"
+                    + " plaintext-read is reject (counted as failed): " + refused + ". Reading these values fails."
+                    + " If they are left from before the migration, run it with plaintext-read=accept; otherwise"
+                    + " check where they come from.");
+        }
         return report;
     }
 
@@ -258,7 +291,7 @@ public final class FieldMigrator {
     }
 
     private BsonValue leaf(BsonValue value, EncryptedFieldLocation location, Map<String, long[]> tally) {
-        long[] t = tally.computeIfAbsent(location.context().name(), name -> new long[5]);
+        long[] t = tally.computeIfAbsent(location.context().name(), name -> new long[6]);
         if (isFormat1(value)) {
             byte[] stored = value.asBinary().getData();
             try {
@@ -290,9 +323,12 @@ public final class FieldMigrator {
             return value;
         }
         Object plaintext = plaintext(value, location);
-        if (plaintext != null) {
+        if (plaintext != null && plaintextRead == PlaintextRead.ACCEPT) {
             t[ENCRYPTED]++;
             return encrypt(plaintext, location);
+        }
+        if (plaintext != null) {
+            t[REFUSED]++;
         }
         t[FAILED]++;
         return value;

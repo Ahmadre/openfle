@@ -54,7 +54,9 @@ The order matters, because old instances still write plaintext while new ones ro
 
 2. Let the migration run until its report counts no plaintext and no failures. With the
    starter that happens at startup; restart an instance or call `FieldMigrator.run()` once all old
-   instances are gone.
+   instances are gone. The migration encrypts plaintext only while `plaintext-read=accept` is in
+   effect. With `reject` it leaves plaintext as it is, counts it as failed and logs a warning that
+   names the fields, without their values.
 
 3. Switch back to the default, `reject`. From now on a plaintext value in an encrypted field
    is an error, so nobody can slip in a value of their choice by writing plaintext into the
