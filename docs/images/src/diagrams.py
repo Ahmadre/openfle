@@ -21,17 +21,15 @@ FRAME = 0.03     # seconds per frame: 3/100 s, about 33 frames per second
 SANS = "Inter"
 MONO = "JetBrains Mono"
 
-THEMES = {
-    "light": dict(bg="#F5F6FA", dot="#E2E5EE", ink="#131A2A", muted="#5F6B7D", line="#CDD3DE",
-                  card="#FFFFFF", shadow="#0B1020", plain="#3F37C9", plain_soft="#ECEBFF",
-                  cipher="#B0480E", cipher_soft="#FCEEE4", key="#0E7069", key_soft="#E0F4F1",
-                  header="#4A5568", nonce="#6A2BC8", tag="#B4173F", ok="#0E7069", boundary="#9AA4B5",
-                  nonce_soft="#F1EAFD", tag_soft="#FCE7EC"),
-    "dark": dict(bg="#0B1020", dot="#182035", ink="#E9EDF5", muted="#A0AABB", line="#2C3650",
-                 card="#121A2E", shadow="#000000", plain="#AEB4FF", plain_soft="#22285A",
-                 cipher="#FDBA74", cipher_soft="#3A2414", key="#5EEAD4", key_soft="#0F3532",
-                 header="#CBD5E1", nonce="#C9B6FF", tag="#FDA4AF", ok="#5EEAD4", boundary="#4A5675",
-                 nonce_soft="#2A2150", tag_soft="#3B1622"),
+THEMES = {  # the hinata palette (hinata-app/lib/core/theme), adopted as OpenFLE's colours on 2026-12-13
+    "light": dict(bg="#F4F3EF", dot="#E4E2DA", ink="#23223F", muted="#4F4E62", line="#DCDAD2", card="#FFFFFF",
+                  shadow="#1E1C3A", plain="#2D2B55", plain_soft="#ECEAF6", cipher="#7A5410", cipher_soft="#F3E9D2",
+                  key="#22704E", key_soft="#E4F2EC", header="#4F4E62", nonce="#7046A8", tag="#B23A32", ok="#22704E",
+                  boundary="#9F9DB3", nonce_soft="#F1EBFA", tag_soft="#FBE7E4"),
+    "dark": dict(bg="#131119", dot="#1F1D29", ink="#ECEBF3", muted="#A8A6C2", line="#2E2D3B", card="#1C1B25",
+                 shadow="#000000", plain="#B8B4EE", plain_soft="#272138", cipher="#D9A032", cipher_soft="#2E2716",
+                 key="#4CC28E", key_soft="#16291F", header="#C9C6DC", nonce="#C7A6EE", tag="#EC7F77", ok="#4CC28E",
+                 boundary="#4A4858", nonce_soft="#2A2140", tag_soft="#3A1C1A"),
 }
 
 # The stored value of "ada@example.com", as docs/format-1.md lays it out.

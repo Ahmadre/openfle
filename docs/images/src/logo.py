@@ -12,11 +12,11 @@ import os
 import subprocess
 import sys
 
-COLORS = {
-    "light": dict(field="#3F37C9", secret="#B0480E", word="#131A2A", accent="#3F37C9"),
-    "dark": dict(field="#AEB4FF", secret="#FDBA74", word="#E9EDF5", accent="#AEB4FF"),
-    # one version for every background: at least 4.3:1 on white and on GitHub's dark #0D1117 for the wordmark
-    "universal": dict(field="#6366F1", secret="#E8590C", word="#6B7A90", accent="#6366F1"),
+COLORS = {  # the hinata palette: navy and honey
+    "light": dict(field="#2D2B55", secret="#D9A032", word="#2D2B55", accent="#B9831F"),
+    "dark": dict(field="#A8A6C2", secret="#FFBC3B", word="#ECEBF3", accent="#D9A032"),
+    # one version for every background: at least 3.3:1 on white and on GitHub's dark #0D1117
+    "universal": dict(field="#7E81AE", secret="#B9831F", word="#7E81AE", accent="#B9831F"),
 }
 
 
