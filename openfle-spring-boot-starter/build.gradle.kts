@@ -9,6 +9,8 @@ dependencies {
     api(project(":openfle-spring-data-mongodb"))
     bootPlatform(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
     api("org.springframework.boot:spring-boot-autoconfigure")
+    // OpenBao Transit as key service, used only when the application adds openfle-openbao.
+    compileOnly(project(":openfle-openbao"))
     // Health indicator and the masking of key values in actuator endpoints, used only when present.
     compileOnly("org.springframework.boot:spring-boot-health")
     compileOnly("org.springframework.boot:spring-boot-actuator")
@@ -22,6 +24,7 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-health")
     testImplementation("org.springframework.boot:spring-boot-actuator")
     testImplementation("tools.jackson.core:jackson-databind")
+    testImplementation(project(":openfle-openbao"))
     testImplementation(platform(libs.testcontainers.bom))
     testImplementation("org.testcontainers:testcontainers-mongodb")
 }
