@@ -1,0 +1,143 @@
+# Getting started
+
+This guide sets up OpenFLE in a Spring Boot 4 application that uses Spring Data MongoDB. The
+examples come from [samples/boot-app](../samples/boot-app) and from the tests.
+
+## Add the starter
+
+```kotlin
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:<version>")
+```
+
+The starter brings `openfle-core` and `openfle-spring-data-mongodb`. Your application needs
+`spring-boot-starter-data-mongodb` as well; OpenFLE sets itself up only when Spring Data MongoDB
+is configured.
+
+## Mark fields
+
+```java
+@Document("customers")
+public record Customer(@Id String id, String name, @EncryptedField("customer.email") String email) {
+}
+```
+
+`String` and `byte[]` fields can be encrypted, on the document itself and in embedded documents,
+also inside lists and maps of embedded documents. Other types fail at startup.
+
+The value of the annotation is the field name. It goes into every encrypted value, and a value
+only decrypts under the same name. That is what stops someone from copying an encrypted value
+into another field. The name is required: a name taken from the Java field would change on a
+rename and make every stored value unreadable. It has 1 to 128 characters from `A–Z a–z 0–9 . _ -`.
+
+Two fields with the same name and key scope are not protected against each other. That is
+allowed so that an embedded type can appear in several documents.
+
+### Key scopes
+
+Every field uses the data key of its key scope, `default` unless the annotation names another:
+
+```java
+    @EncryptedField(value = "device.token", key = "devices")
+    private String token;
+```
+
+A scope of its own for one kind of data lets you make that data unreadable for good by deleting
+its data key. Scope names follow the same character rule, with at most 64 characters.
+
+### Projections
+
+A projection or DTO that reads an encrypted field carries the same annotation with the same name:
+
+```java
+    @EncryptedField("account.secret")
+    private String secret;
+```
+
+## Configure a master key
+
+```properties
+openfle.master-keys[0].id=2026-12
+openfle.master-keys[0].value=${OPENFLE_MASTER_KEY}
+```
+
+The value is standard Base64 of exactly 32 random bytes. Spaces and line breaks at either end
+are ignored, because values read from files often end in a newline. Never commit a real key.
+[Key management](key-management.md) explains how to create and store one.
+
+Without annotated fields OpenFLE does nothing and needs no key.
+
+## Settings
+
+| Property | Default | Meaning |
+|---|---|---|
+| `openfle.master-keys[n].id` | | Id of a master key, stored with every data key it wraps |
+| `openfle.master-keys[n].value` | | The master key, standard Base64 of 32 bytes |
+| `openfle.active-master-key` | the only key | Id of the master key that wraps data keys. Required with more than one key. |
+| `openfle.key-collection` | `openfle_keys` | Collection that holds the wrapped data keys |
+| `openfle.key-cache-ttl` | `5m` | How long unwrapped data keys stay in memory |
+| `openfle.plaintext-read` | `reject` | `reject` fails on a plaintext value in an encrypted field, `accept` reads it. Use `accept` only while migrating. |
+| `openfle.migrate-on-startup` | `true` | Encrypt plaintext, convert old formats and re-encrypt values under old data keys at startup |
+| `openfle.rewrap-on-startup` | `true` | Wrap data keys again under the active master key at startup |
+| `openfle.migration-batch-size` | `200` | Documents per batch read during the migration |
+
+## What happens at startup
+
+The application stops with a message that names class and property if
+
+- an annotated field has another type than `String` or `byte[]`,
+- a field name or key scope breaks the character rule,
+- Spring Data would not use the OpenFLE converter for an annotated field,
+- there are annotated fields but no master key,
+- a master key is not Base64, is not exactly 32 bytes long, or two keys share an id,
+- the active master key cannot wrap and unwrap a test key,
+- a data key in the store is wrapped under a master key that is not configured. The message names
+  the master key id and how many data keys need it.
+
+Then OpenFLE creates the index of the key store, wraps data keys again if needed, runs the
+migration and writes one log line with field names and counts. The log never contains values or
+keys.
+
+## What the database sees
+
+An encrypted value is a BSON binary with subtype `0x80`. It is 61 bytes longer than the
+plaintext. A `$jsonSchema` rule that requires `bsonType: "string"` for such a field has to accept
+`binData` instead. [Value format 1](format-1.md) describes the bytes.
+
+## Reading, writing and querying
+
+| What you do | What happens |
+|---|---|
+| Save an entity | the field is encrypted |
+| `Update.set` or `setOnInsert` with a `String` or `byte[]` | the value is encrypted |
+| `Update.unset` | works; the number Spring Data passes goes through unchanged |
+| Query with `$exists` or `$type` | works, the operand goes through unchanged |
+| Query on `null` | works, Spring Data calls no converter for it |
+| Any other query on the field | `EncryptedFieldNotQueryableException` naming field and operator |
+| Read a value encrypted by OpenFLE | decrypted |
+| Read a plaintext value | `PlaintextRejectedException`, or the value with `plaintext-read=accept` |
+
+A query on an encrypted field would otherwise never match, because every encryption of the same
+plaintext gives a different value. The exception makes that visible.
+
+Spring Data calls no converter in aggregation pipelines, in `@Query` with a string, in direct
+driver calls and on raw `Document` objects. Encrypt and decrypt there with the `FieldEncryptor`
+bean, using the same field name.
+
+## Health and actuator
+
+With Spring Boot's health support on the classpath, the health component `openfle` reports the
+active master key id, the number of data keys under each master key and the number of data keys
+that only decrypt. `management.health.openfle.enabled=false` turns it off.
+
+Master key values are not shown by the `configprops` and `env` endpoints, even when these are set
+to show values. The same goes for environment variables named `OPENFLE_MASTER_KEY…`. Other names
+you use for the key are up to your own actuator settings.
+
+## Without the starter
+
+`openfle-spring-data-mongodb` works without Spring Boot. Register a
+`FieldEncryptionConversionsPostProcessor`; it puts the OpenFLE converters in front of those of
+every `MongoCustomConversions` bean. If your conversions do not use
+`SimplePropertyValueConversions`, the post-processor stops the startup and points to
+`OpenFle.chain(factory, existing)` for wiring by hand. Run `StartupValidator` at startup, so that
+a field that would not be encrypted stops the application.

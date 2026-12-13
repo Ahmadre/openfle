@@ -8,8 +8,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ahmadre.openfle.core.key.DataKeyStore;
 import com.ahmadre.openfle.core.key.StoredDataKey;
-import com.ahmadre.openfle.mongodb.FieldMigrator;
-import com.ahmadre.openfle.mongodb.KeyRotation;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
@@ -69,9 +67,8 @@ class EndToEndTest {
 
     @Test
     @Order(1)
-    void startWithAccept_onPlaintextData_encryptsEverything_andReadsIt() {
-        try (var app = start("openfle.plaintext-read=accept", "openfle.master-keys[0].id=2026-12",
-                "openfle.master-keys[0].value=" + OLD_MASTER)) {
+    void startWithMigrationProfile_onPlaintextData_encryptsEverything_andReadsIt() {
+        try (var app = start("migration")) {
             assertThat(rawEmails()).hasSize(3).allSatisfy(stored -> {
                 assertThat(stored.isBinary()).isTrue();
                 assertThat(stored.asBinary().getType()).isEqualTo((byte) 0x80);
@@ -83,51 +80,52 @@ class EndToEndTest {
 
     @Test
     @Order(2)
-    void secondStartWithReject_readsEverything() {
-        try (var app = start("openfle.plaintext-read=reject", "openfle.master-keys[0].id=2026-12",
-                "openfle.master-keys[0].value=" + OLD_MASTER)) {
+    void secondStartWithoutProfile_rejectsPlaintext_andReadsEverything() {
+        try (var app = start()) {
+            assertThat(app.getEnvironment().getProperty("openfle.plaintext-read")).isNull();
             assertThat(emailsReadBy(app)).isEqualTo(EMAILS);
         }
     }
 
     @Test
     @Order(3)
-    void newActiveMasterKey_rewrapsTheDataKeys_andTheOldMasterKeyCanGo() {
-        try (var app = start("openfle.master-keys[0].id=2026-12", "openfle.master-keys[0].value=" + OLD_MASTER,
-                "openfle.master-keys[1].id=2027-01", "openfle.master-keys[1].value=" + NEW_MASTER,
-                "openfle.active-master-key=2027-01")) {
+    void rotationProfile_rewrapsTheDataKeys_andRotatedProfileReadsWithoutTheOldMasterKey() {
+        try (var app = start("rotation")) {
             assertThat(app.getBean(DataKeyStore.class).findAll()).isNotEmpty()
                     .extracting(StoredDataKey::masterKeyId).containsOnly("2027-01");
         }
 
-        try (var app = start("openfle.master-keys[0].id=2027-01", "openfle.master-keys[0].value=" + NEW_MASTER)) {
+        try (var app = start("rotated")) {
+            assertThat(app.getEnvironment().getProperty("openfle.master-keys[1].id")).isNull();
             assertThat(emailsReadBy(app)).isEqualTo(EMAILS);
         }
     }
 
     @Test
     @Order(4)
-    void dataKeyRotation_thenMigration_letsTheOldDataKeyBeRetired() {
-        try (var app = start("openfle.master-keys[0].id=2027-01", "openfle.master-keys[0].value=" + NEW_MASTER)) {
+    void replaceDataKey_encryptsEveryValueAgain_andDeletesTheOldKey() {
+        try (var app = start("rotated")) {
             DataKeyStore store = app.getBean(DataKeyStore.class);
-            UUID old = store.findActive("default").orElseThrow().id();
+            UUID before = store.findActive("default").orElseThrow().id();
 
-            UUID fresh = app.getBean(KeyRotation.class).rotateDataKey("default");
-            app.getBean(FieldMigrator.class).run();
+            UUID deleted = app.getBean(DataKeyMaintenance.class).replaceDataKey("default");
 
-            assertThat(fresh).isNotEqualTo(old);
-            assertThat(app.getBean(KeyRotation.class).retireDataKey(old)).isTrue();
-            assertThat(store.findById(old)).isEmpty();
+            assertThat(deleted).isEqualTo(before);
+            assertThat(store.findById(before)).isEmpty();
+            assertThat(store.findActive("default").orElseThrow().id()).isNotEqualTo(before);
             assertThat(emailsReadBy(app)).isEqualTo(EMAILS);
         }
     }
 
-    private static ConfigurableApplicationContext start(String... properties) {
-        List<String> all = new ArrayList<>(Arrays.asList(properties));
-        all.add("spring.mongodb.uri=" + uri);
-        // As command line arguments, so they win over application.properties.
+    /**
+     * Starts the sample with its own property files. The master keys come in the way the files expect them, as
+     * OPENFLE_MASTER_KEY and OPENFLE_NEW_MASTER_KEY; command line arguments stand in for environment variables.
+     */
+    private static ConfigurableApplicationContext start(String... profiles) {
         return new SpringApplicationBuilder(SampleApplication.class).web(WebApplicationType.NONE)
-                .run(all.stream().map(property -> "--" + property).toArray(String[]::new));
+                .profiles(profiles)
+                .run("--spring.mongodb.uri=" + uri, "--OPENFLE_MASTER_KEY=" + OLD_MASTER,
+                        "--OPENFLE_NEW_MASTER_KEY=" + NEW_MASTER);
     }
 
     private static Map<String, String> emailsReadBy(ConfigurableApplicationContext app) {

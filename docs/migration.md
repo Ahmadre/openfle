@@ -1,0 +1,84 @@
+# Migration
+
+This guide adds OpenFLE to an application whose database already holds the fields in plaintext, or
+encrypted by some earlier scheme of your own.
+
+## What the migration does
+
+`FieldMigrator` knows every annotated field and works on the raw documents. One run does three
+things:
+
+1. encrypts plaintext values,
+2. converts values that a `LegacyValueReader` can read into the OpenFLE format,
+3. encrypts values under a data key that is no longer active again with the active one.
+
+For each collection it reads the documents in batches, ordered by `_id`, and only the top-level
+fields that contain encrypted fields. It changes the value in memory, through lists and maps where
+needed, and writes it back with a filter on `_id` and on the value it read. If someone wrote the
+document in between, the filter does not match; the value counts as skipped and is picked up by
+the next run.
+
+A run only touches values that are not in their final state yet, so it can be repeated as often as
+you like and resumed after it was stopped. Several instances can run it at the same time. A value
+that cannot be read (wrong key, damaged) is left as it is and counted as failed. The migration never
+overwrites anything it could not decrypt first.
+
+Every run returns a `MigrationReport` with counts per field (encrypted, converted, re-encrypted,
+skipped, failed) and writes them to the log. The log contains field names and counts only.
+
+With the starter the migration runs at every startup (`openfle.migrate-on-startup`, on by
+default). The `FieldMigrator` bean can also be called directly.
+
+## Rolling out to an application with data
+
+The order matters, because old instances still write plaintext while new ones roll out.
+
+1. Roll out with `plaintext-read=accept`. New instances read the plaintext that old ones still
+   write, and encrypt every value they save. The sample application keeps this setting in its
+   `migration` profile:
+
+   ```properties
+   openfle.plaintext-read=accept
+   ```
+
+2. Let the migration run until its report counts no plaintext and no failures. With the
+   starter that happens at startup; restart an instance or call `FieldMigrator.run()` once all old
+   instances are gone.
+
+3. Switch back to the default, `reject`. From now on a plaintext value in an encrypted field
+   is an error, so nobody can slip in a value of their choice by writing plaintext into the
+   database.
+
+Before step 1, check your `$jsonSchema` validation: an encrypted field holds `binData`, not a
+string.
+
+## Values encrypted by an earlier scheme
+
+A `LegacyValueReader` bean teaches OpenFLE to read your old format. Reads go through it, and the
+migration converts what it reads into the OpenFLE format. This one, from the tests, reads values
+that are stored as `legacy:` followed by the reversed text:
+
+```java
+        @Bean
+        LegacyValueReader reversingLegacyReader() {
+            return new LegacyValueReader() {
+                @Override
+                public boolean supports(Object stored, FieldContext context) {
+                    return stored instanceof String text && text.startsWith("legacy:");
+                }
+
+                @Override
+                public Object read(Object stored, FieldContext context) {
+                    return new StringBuilder(((String) stored).substring("legacy:".length())).reverse().toString();
+                }
+            };
+        }
+```
+
+`supports` decides by looking at the stored value, and `context` tells which field it comes from.
+`read` returns the plaintext as a `String` or `byte[]`. If it cannot decrypt, it throws a
+`FieldEncryptionException`; the migration then counts the value as failed and leaves it alone.
+Never put the plaintext or a key into the message.
+
+The starter collects every `LegacyValueReader` bean. Once the report counts nothing left to
+convert, you can remove the reader together with your old encryption code.

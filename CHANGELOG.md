@@ -5,3 +5,14 @@ All notable changes to this project are documented in this file. The format foll
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Added
+
+- `openfle-core`: XAES-256-GCM, value format 1 with test vectors, master and data keys with a key
+  cache, `FieldEncryptor` with values bound to their field name, `LegacyValueReader`.
+- `openfle-spring-data-mongodb`: `@EncryptedField`, converters for Spring Data MongoDB, key store in
+  `openfle_keys`, startup checks, migration of plaintext and old formats, master and data key
+  rotation.
+- `openfle-spring-boot-starter`: auto-configuration, `openfle.*` settings, health component,
+  masking of master key values in the actuator endpoints.
+- Documentation and a sample application.
