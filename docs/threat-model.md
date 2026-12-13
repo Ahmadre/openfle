@@ -20,7 +20,8 @@ only the database sees ciphertext; someone who controls the application sees eve
 - Copying an encrypted value into another field. The field name is part of the authenticated
   data, so the value only decrypts in a field with the same name.
 - Writing a plaintext value of one's choice into an encrypted field, as long as
-  `openfle.plaintext-read=reject` (the default) is in effect.
+  `openfle.plaintext-read=reject` (the default) is in effect. Reading fails on such a value, and
+  the migration at startup leaves it as it is.
 - Recording data today and decrypting it later with a quantum computer. OpenFLE uses only
   symmetric algorithms with 256-bit keys (section below).
 

@@ -5,6 +5,7 @@
 package com.ahmadre.openfle.boot;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import com.ahmadre.openfle.boot.sample.Account;
 import com.ahmadre.openfle.core.FieldContext;
@@ -16,6 +17,7 @@ import com.ahmadre.openfle.core.key.InMemoryDataKeyStore;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.mongodb.MongoDataKeyStore;
+import com.ahmadre.openfle.mongodb.PlaintextRejectedException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.Arrays;
@@ -119,7 +121,7 @@ class OpenFleAutoConfigurationTest {
 
         runner.withUserConfiguration(WithAccount.class)
                 .withPropertyValues("spring.mongodb.uri=" + uri, "openfle.master-keys[0].id=k1",
-                        "openfle.master-keys[0].value=" + K1)
+                        "openfle.master-keys[0].value=" + K1, "openfle.plaintext-read=accept")
                 .run(ctx -> {
                     assertThat(ctx).hasNotFailed();
                     assertThat(database.getCollection("accounts", BsonDocument.class).find().first().get("secret")
@@ -143,6 +145,30 @@ class OpenFleAutoConfigurationTest {
                     assertThat(database.getCollection("accounts").find().first().getString("secret"))
                             .isEqualTo("plain");
                 });
+    }
+
+    @Test
+    void restart_withPlaintextReadReject_leavesPlaintextWrittenIntoTheDatabaseAlone_andReadingStillFails() {
+        String uri = MongoContainer.freshUri();
+        var database = MongoContainer.client().getDatabase(MongoContainer.database(uri));
+        var app = runner.withUserConfiguration(WithAccount.class).withPropertyValues("spring.mongodb.uri=" + uri,
+                "openfle.master-keys[0].id=k1", "openfle.master-keys[0].value=" + K1);
+        app.run(ctx -> {
+            Account account = new Account();
+            account.id = "a1";
+            account.secret = "stored-by-the-application";
+            ctx.getBean(MongoTemplate.class).save(account);
+        });
+        database.getCollection("accounts").updateOne(new Document("_id", "a1"),
+                new Document("$set", new Document("secret", "written-into-the-database")));
+
+        app.run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            assertThat(database.getCollection("accounts").find().first().getString("secret"))
+                    .isEqualTo("written-into-the-database");
+            Throwable error = catchThrowable(() -> ctx.getBean(MongoTemplate.class).findById("a1", Account.class));
+            assertThat(rootOf(error)).isInstanceOf(PlaintextRejectedException.class);
+        });
     }
 
     @Test

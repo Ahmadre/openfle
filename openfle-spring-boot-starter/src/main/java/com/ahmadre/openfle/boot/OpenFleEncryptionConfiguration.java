@@ -43,7 +43,8 @@ class OpenFleEncryptionConfiguration {
     FieldMigrator openFleFieldMigrator(MongoDatabaseFactory databaseFactory, MongoMappingContext mappingContext,
             FieldEncryptor encryptor, ObjectProvider<LegacyValueReader> legacyReaders, OpenFleProperties properties) {
         return new FieldMigrator(databaseFactory, new EncryptedFieldScanner().scan(mappingContext), encryptor,
-                legacyReaders.orderedStream().toList(), properties.getMigrationBatchSize());
+                legacyReaders.orderedStream().toList(), properties.getMigrationBatchSize(),
+                properties.getPlaintextRead());
     }
 
     @Bean

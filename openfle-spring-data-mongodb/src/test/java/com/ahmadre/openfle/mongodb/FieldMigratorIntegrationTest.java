@@ -199,11 +199,30 @@ class FieldMigratorIntegrationTest extends MongoIntegrationTest {
                 .doesNotContain("Top-Secret-Plaintext-0815");
     }
 
+    @Test
+    void run_withPlaintextReadReject_leavesPlaintextAlone_countsItAsFailed_andWarnsWithoutTheValue(
+            CapturedOutput output) {
+        raw().insertOne(new Document("_id", "r1").append("secret", "Planted-Plaintext-4711"));
+        mappingContext.getPersistentEntity(Account.class);
+        var locations = new EncryptedFieldScanner().scan(mappingContext).stream()
+                .filter(location -> location.collection().equals("accounts")).toList();
+        var rejecting = new FieldMigrator(databaseFactory, locations, encryptor, legacyReaders, 100);
+
+        MigrationReport report = rejecting.run();
+
+        assertThat(raw().find(eq("_id", "r1")).first().get("secret")).isEqualTo("Planted-Plaintext-4711");
+        assertThat(report.byField().get("account.secret").encrypted()).isZero();
+        assertThat(report.byField().get("account.secret").failed()).isEqualTo(1);
+        assertThat(output.getAll()).contains("account.secret=1").contains("plaintext-read is reject")
+                .doesNotContain("Planted-Plaintext-4711");
+    }
+
     private FieldMigrator migrator(FieldEncryptor fieldEncryptor, int batchSize) {
         mappingContext.getPersistentEntity(Account.class);
         var locations = new EncryptedFieldScanner().scan(mappingContext).stream()
                 .filter(location -> location.collection().equals("accounts")).toList();
-        return new FieldMigrator(databaseFactory, locations, fieldEncryptor, legacyReaders, batchSize);
+        return new FieldMigrator(databaseFactory, locations, fieldEncryptor, legacyReaders, batchSize,
+                PlaintextRead.ACCEPT);
     }
 
     private java.util.UUID keyIdOfSecret(String id) {

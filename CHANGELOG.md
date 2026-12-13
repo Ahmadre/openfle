@@ -24,6 +24,12 @@ unchanged.
 - `KeyEncryptor.isCurrent`: `rewrapAll` also wraps again the data keys under an older version of
   the active master key, for example after a Transit key rotation.
 
+### Changed
+
+- The migration encrypts plaintext only with `openfle.plaintext-read=accept`. With `reject`, the
+  default, it leaves plaintext as it is, counts it as failed and logs the field names. The
+  `FieldMigrator` constructor without a `PlaintextRead` argument means `REJECT`.
+
 ## [1.0.0] - 2026-12-13
 
 First stable release. Value format 1 and the documents in `openfle_keys` are frozen.

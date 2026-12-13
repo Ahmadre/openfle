@@ -76,7 +76,7 @@ Without annotated fields OpenFLE does nothing and needs no key.
 | `openfle.key-collection` | `openfle_keys` | Collection that holds the wrapped data keys |
 | `openfle.key-cache-ttl` | `5m` | How long unwrapped data keys stay in memory |
 | `openfle.plaintext-read` | `reject` | `reject` fails on a plaintext value in an encrypted field, `accept` reads it. Use `accept` only while migrating. |
-| `openfle.migrate-on-startup` | `true` | Encrypt plaintext, convert old formats and re-encrypt values under old data keys at startup |
+| `openfle.migrate-on-startup` | `true` | Encrypt plaintext (only with `plaintext-read=accept`), convert old formats and re-encrypt values under old data keys at startup |
 | `openfle.rewrap-on-startup` | `true` | Wrap data keys again under the active master key at startup |
 | `openfle.migration-batch-size` | `200` | Documents per batch read during the migration |
 
