@@ -20,9 +20,9 @@ OpenFLE 1.0.0 as their documentation described them on 2026-12-13.
 
 ## When OpenFLE is not the right choice
 
-Use CSFLE (or Queryable Encryption) if you need to query encrypted fields, or a key management
-service with a ready-made connection. OpenFLE 1.0.0 offers neither: it has an interface for key
-management services, but no module for a particular one yet.
+Use CSFLE (or Queryable Encryption) if you need to query encrypted fields, which OpenFLE cannot
+do. For key management services, OpenFLE has a module for OpenBao Transit since 1.1.0 and an
+interface for any other service; CSFLE connects to more services out of the box.
 
 ## Sources
 

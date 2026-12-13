@@ -11,6 +11,12 @@ import com.ahmadre.openfle.core.key.StoredDataKey;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoDatabase;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -30,11 +36,14 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.mongodb.MongoDBContainer;
 
 /**
  * The life of an application against a real MongoDB, one start after the other on the same database: plaintext is
- * migrated, then rejected, the master key changes, and a data key is rotated and retired.
+ * migrated, then rejected, the master key changes, a data key is rotated and retired, and the data keys move to
+ * OpenBao Transit.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class EndToEndTest {
@@ -117,15 +126,57 @@ class EndToEndTest {
         }
     }
 
+    @Test
+    @Order(5)
+    void openBaoProfile_movesEveryDataKeyToOpenBao_andTheLocalMasterKeyIsNoLongerNeeded() throws Exception {
+        try (var bao = new GenericContainer<>("quay.io/openbao/openbao:2.7.3")
+                .withEnv("BAO_DEV_ROOT_TOKEN_ID", "root-token-for-tests-only")
+                .withCommand("server", "-dev", "-dev-listen-address=0.0.0.0:8200")
+                .withExposedPorts(8200)
+                .waitingFor(Wait.forHttp("/v1/sys/health").forStatusCode(200))) {
+            bao.start();
+            String address = "http://127.0.0.1:" + bao.getMappedPort(8200);
+            openBao(address, "sys/mounts/transit", "{\"type\":\"transit\"}");
+            openBao(address, "transit/keys/openfle-sample", "{\"type\":\"aes256-gcm96\"}");
+            Path tokenFile = Files.createTempFile("openbao", ".token");
+            Files.writeString(tokenFile, "root-token-for-tests-only");
+            String[] openBao = {"--OPENBAO_ADDR=" + address, "--OPENBAO_TOKEN_FILE=" + tokenFile};
+
+            try (var app = start(NEW_MASTER, openBao, "rotated", "openbao")) {
+                assertThat(app.getBean(DataKeyStore.class).findAll()).isNotEmpty()
+                        .extracting(StoredDataKey::masterKeyId).containsOnly("openbao:transit/openfle-sample");
+                assertThat(emailsReadBy(app)).isEqualTo(EMAILS);
+            }
+
+            try (var app = start(key((byte) 0x7f), openBao, "rotated", "openbao")) {
+                assertThat(emailsReadBy(app)).isEqualTo(EMAILS);
+            }
+            Files.delete(tokenFile);
+        }
+    }
+
     /**
      * Starts the sample with its own property files. The master keys come in the way the files expect them, as
      * OPENFLE_MASTER_KEY and OPENFLE_NEW_MASTER_KEY; command line arguments stand in for environment variables.
      */
     private static ConfigurableApplicationContext start(String... profiles) {
+        return start(NEW_MASTER, new String[0], profiles);
+    }
+
+    private static ConfigurableApplicationContext start(String newMaster, String[] more, String... profiles) {
+        List<String> args = new ArrayList<>(List.of("--spring.mongodb.uri=" + uri,
+                "--OPENFLE_MASTER_KEY=" + OLD_MASTER, "--OPENFLE_NEW_MASTER_KEY=" + newMaster));
+        args.addAll(List.of(more));
         return new SpringApplicationBuilder(SampleApplication.class).web(WebApplicationType.NONE)
                 .profiles(profiles)
-                .run("--spring.mongodb.uri=" + uri, "--OPENFLE_MASTER_KEY=" + OLD_MASTER,
-                        "--OPENFLE_NEW_MASTER_KEY=" + NEW_MASTER);
+                .run(args.toArray(String[]::new));
+    }
+
+    private static void openBao(String address, String path, String json) throws Exception {
+        var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(address + "/v1/" + path))
+                .header("X-Vault-Token", "root-token-for-tests-only")
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isLessThan(300);
     }
 
     private static Map<String, String> emailsReadBy(ConfigurableApplicationContext app) {

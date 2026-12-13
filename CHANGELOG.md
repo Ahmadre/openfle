@@ -10,6 +10,14 @@ All notable changes to this project are documented in this file. The format foll
 
 - A documentation site at https://ahmadre.github.io/openfle/, built from the pages in this
   repository.
+- `openfle-openbao`: wraps data keys with OpenBao Transit. Signs in with a token file, AppRole or
+  Kubernetes, reads secrets from files, and accepts plain http only on localhost.
+- Starter: `openfle.openbao.*` settings, a check at startup that the key can be used, and the
+  health component `openfleKms`. Together with `openfle.master-keys`, data keys move to OpenBao at
+  startup, and back with `openfle.active-master-key`.
+- `CompositeKeyEncryptor` combines several key encryptors, for moving from one to another.
+- `KeyEncryptor.isCurrent`: `rewrapAll` also wraps again the data keys under an older version of
+  the active master key, for example after a Transit key rotation.
 
 ## [1.0.0] - 2026-12-13
 
