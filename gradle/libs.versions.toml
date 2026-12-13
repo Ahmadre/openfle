@@ -11,6 +11,7 @@ pitest-plugin = "1.19.0"
 pitest = "1.30.2"
 pitest-junit5 = "1.2.3"
 maven-publish = "0.37.0"
+cyclonedx = "3.6.1"
 
 [libraries]
 spring-boot-dependencies = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }

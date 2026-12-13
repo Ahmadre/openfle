@@ -16,8 +16,6 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)
     }
-    withJavadocJar()
-    withSourcesJar()
 }
 
 /** Spring Boot BOM version: -PbootVersion overrides the default from the version catalog. */
@@ -25,6 +23,18 @@ val bootVersion: String = providers.gradleProperty("bootVersion")
     .orElse(libs.findVersion("spring-boot").get().requiredVersion)
     .get()
 extra["bootVersion"] = bootVersion
+
+/**
+ * The Spring Boot BOM, for building and testing only. It feeds the classpaths but none of the published variants,
+ * so the published module names plain versions and never pulls a consumer's Spring Boot up to ours.
+ */
+val bootPlatform: Configuration = configurations.create("bootPlatform") {
+    isCanBeResolved = false
+    isCanBeConsumed = false
+}
+listOf(
+    "compileClasspath", "runtimeClasspath", "testCompileClasspath", "testRuntimeClasspath", "annotationProcessor",
+).forEach { name -> configurations.named(name) { extendsFrom(bootPlatform) } }
 
 tasks.withType<JavaCompile>().configureEach {
     options.release = 17
@@ -34,6 +44,11 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<Javadoc>().configureEach {
     options.encoding = "UTF-8"
+}
+
+// Javadoc errors show up in every build, not only when a release is packaged.
+tasks.named("check") {
+    dependsOn(tasks.named("javadoc"))
 }
 
 dependencies {
@@ -57,7 +72,7 @@ tasks.named<Test>("test") {
     }
 }
 
-val slowTest by tasks.registering(Test::class) {
+tasks.register<Test>("slowTest") {
     description = "Runs the tests tagged slow."
     group = "verification"
     testClassesDirs = sourceSets["test"].output.classesDirs

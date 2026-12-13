@@ -1,0 +1,101 @@
+name: Release
+
+# A tag vX.Y.Z or vX.Y.Z-rc.N builds, tests, signs and uploads the three modules to the Central Portal.
+# The deployment is not released automatically: it waits in the Central Portal until it is released there by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign and upload to the Central Portal
+    runs-on: ubuntu-latest
+    # The secrets live in this environment, which can require an approval before the job starts.
+    environment: maven-central
+    permissions:
+      # for the draft GitHub release with the SBOMs
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      # No Gradle cache in this job: nothing from a run that saw the signing key may be stored.
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-disabled: true
+
+      - name: Version from the tag
+        id: version
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+            echo "::error::Tag $tag is neither vX.Y.Z nor vX.Y.Z-rc.N"
+            exit 1
+          fi
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      # Built against the oldest supported Spring Boot line, so the POMs name the lowest versions and never pull
+      # a consumer's dependencies up. CI tests every supported line.
+      - name: Build and test, including the slow tests
+        run: >-
+          ./gradlew build slowTest --no-configuration-cache
+          -PbootVersion=4.0.10 -Pversion=${{ steps.version.outputs.version }}
+
+      - name: Check what will be published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./gradlew publishToMavenLocal --no-configuration-cache -PbootVersion=4.0.10 -Pversion="$VERSION" \
+            -Dmaven.repo.local="$RUNNER_TEMP/m2"
+          python3 -I scripts/check-published-metadata.py "$RUNNER_TEMP/m2" "$VERSION"
+
+      - name: Sign and upload, without releasing
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          for name in ORG_GRADLE_PROJECT_mavenCentralUsername ORG_GRADLE_PROJECT_mavenCentralPassword \
+              ORG_GRADLE_PROJECT_signingInMemoryKey ORG_GRADLE_PROJECT_signingInMemoryKeyPassword; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret for $name is not set in the environment maven-central"
+              exit 1
+            fi
+          done
+          ./gradlew publishToMavenCentral --no-configuration-cache -PbootVersion=4.0.10 -Pversion="$VERSION" \
+            -Popenfle.release=true
+
+      - name: SBOMs
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          ./gradlew --no-configuration-cache -PbootVersion=4.0.10 -Pversion="$VERSION" \
+            :openfle-core:cyclonedxDirectBom :openfle-spring-data-mongodb:cyclonedxDirectBom \
+            :openfle-spring-boot-starter:cyclonedxDirectBom
+          mkdir -p "$RUNNER_TEMP/sbom"
+          for module in openfle-core openfle-spring-data-mongodb openfle-spring-boot-starter; do
+            cp "$module/build/reports/cyclonedx-direct/bom.json" "$RUNNER_TEMP/sbom/$module-$VERSION.cdx.json"
+          done
+
+      - name: Draft GitHub release with the SBOMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prerelease=()
+          if [[ "$VERSION" == *-rc.* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag "${prerelease[@]}" \
+            --title "OpenFLE $VERSION" \
+            --notes "See [CHANGELOG.md](https://github.com/Ahmadre/openfle/blob/$GITHUB_REF_NAME/CHANGELOG.md). One CycloneDX SBOM per module is attached." \
+            "$RUNNER_TEMP"/sbom/*.cdx.json

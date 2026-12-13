@@ -6,7 +6,7 @@ description = "OpenFLE sample: a Spring Boot application with one encrypted fiel
 
 dependencies {
     implementation(project(":openfle-spring-boot-starter"))
-    implementation(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
+    bootPlatform(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
     implementation("org.springframework.boot:spring-boot-starter-data-mongodb")
 
     testImplementation("org.springframework.boot:spring-boot-starter-test")

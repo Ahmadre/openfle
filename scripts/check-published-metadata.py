@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 - Rebar Ahmad
+# SPDX-License-Identifier: MIT
+"""Checks the POM and Gradle module metadata of the published modules in a local Maven repository.
+
+Usage: check-published-metadata.py <repository> <version>
+
+- openfle-core has no dependency at all.
+- No module imports or requires the Spring Boot BOM: a consumer's own Spring Boot version decides.
+- Every dependency in a POM has a version.
+"""
+import json
+import pathlib
+import sys
+import xml.etree.ElementTree as ET
+
+NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+MODULES = ["openfle-core", "openfle-spring-data-mongodb", "openfle-spring-boot-starter"]
+
+
+def main(repository, version):
+    problems = []
+    for module in MODULES:
+        base = pathlib.Path(repository) / "com/ahmadre/openfle" / module / version / f"{module}-{version}"
+        pom = ET.parse(f"{base}.pom").getroot()
+        dependencies = pom.findall("m:dependencies/m:dependency", NS)
+        if module == "openfle-core" and dependencies:
+            problems.append(f"{module}: has dependencies")
+        if pom.find("m:dependencyManagement", NS) is not None:
+            problems.append(f"{module}: POM has a dependencyManagement section")
+        for dependency in dependencies:
+            name = dependency.findtext("m:artifactId", namespaces=NS)
+            if not dependency.findtext("m:version", namespaces=NS):
+                problems.append(f"{module}: POM dependency {name} has no version")
+        metadata = pathlib.Path(f"{base}.module").read_text(encoding="utf-8")
+        if "spring-boot-dependencies" in metadata:
+            problems.append(f"{module}: Gradle module metadata requires spring-boot-dependencies")
+        for variant in json.loads(metadata)["variants"]:
+            if module == "openfle-core" and variant.get("dependencies"):
+                problems.append(f"{module}: variant {variant['name']} has dependencies")
+    for problem in problems:
+        print(problem)
+    print(f"{len(MODULES)} modules checked, {len(problems)} problems")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1], sys.argv[2]))

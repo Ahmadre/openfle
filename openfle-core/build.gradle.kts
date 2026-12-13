@@ -1,6 +1,7 @@
 // Algorithm, value format and key management. No runtime dependency besides the JDK.
 plugins {
     id("openfle.java-conventions")
+    id("openfle.publishing")
     alias(libs.plugins.pitest)
 }
 

@@ -1,12 +1,13 @@
 plugins {
     id("openfle.java-conventions")
+    id("openfle.publishing")
 }
 
 description = "OpenFLE Spring Boot starter: configures OpenFLE for Spring Data MongoDB automatically"
 
 dependencies {
     api(project(":openfle-spring-data-mongodb"))
-    implementation(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
+    bootPlatform(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
     api("org.springframework.boot:spring-boot-autoconfigure")
     // Health indicator and the masking of key values in actuator endpoints, used only when present.
     compileOnly("org.springframework.boot:spring-boot-health")
@@ -14,7 +15,6 @@ dependencies {
     // Annotations on Boot's Health class; without them javac warns, and warnings fail the build.
     compileOnly("com.fasterxml.jackson.core:jackson-annotations")
 
-    annotationProcessor(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
     annotationProcessor("org.springframework.boot:spring-boot-configuration-processor")
 
     testImplementation("org.springframework.boot:spring-boot-starter-data-mongodb")

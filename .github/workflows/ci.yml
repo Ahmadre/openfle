@@ -50,6 +50,23 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --only-binary=:all: cryptography==51.0.1
           "$RUNNER_TEMP/venv/bin/python" -I scripts/verify-vectors.py vectors/format-1.json
 
+  published:
+    if: github.event_name != 'schedule'
+    name: Published metadata
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # The same check the release runs: no Spring Boot BOM in POM or module metadata, core without dependencies
+      - run: |
+          ./gradlew publishToMavenLocal -PbootVersion=4.0.10 -Pversion=0.0.0-check -Dmaven.repo.local="$RUNNER_TEMP/m2"
+          python3 -I scripts/check-published-metadata.py "$RUNNER_TEMP/m2" 0.0.0-check
+
   docs:
     if: github.event_name != 'schedule'
     name: Documentation examples
