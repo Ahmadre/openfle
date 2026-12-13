@@ -12,11 +12,9 @@ import os
 import subprocess
 import sys
 
-COLORS = {  # the hinata palette: navy and honey
-    "light": dict(field="#2D2B55", secret="#D9A032", word="#2D2B55", accent="#B9831F"),
-    "dark": dict(field="#A8A6C2", secret="#FFBC3B", word="#ECEBF3", accent="#D9A032"),
-    # one version for every background: at least 3.3:1 on white and on GitHub's dark #0D1117
-    "universal": dict(field="#7E81AE", secret="#B9831F", word="#7E81AE", accent="#B9831F"),
+COLORS = {  # black or white for the fields and "Open", hinata honey for the encrypted field and "FLE"; no blue
+    "light": dict(field="#000000", secret="#D9A032", word="#000000", accent="#B9831F"),
+    "dark": dict(field="#FFFFFF", secret="#D9A032", word="#FFFFFF", accent="#D9A032"),
 }
 
 
@@ -56,6 +54,13 @@ def mark_svg(theme, stroke=3.5):
             f'<title>OpenFLE</title>{mark(COLORS[theme], stroke=stroke)}</svg>')
 
 
+def favicon_svg():
+    """The dark mark on a dark tile, so the tab icon shows on light and dark browser chrome alike."""
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">'
+            f'<title>OpenFLE</title><rect width="256" height="256" rx="56" fill="#131119"/>'
+            f'<g transform="translate(128 128) scale(1.12) translate(-128 -128)">{mark(COLORS["dark"], stroke=8)}</g></svg>')
+
+
 def lockup_svg(theme):
     c = COLORS[theme]
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="760" height="256" viewBox="0 0 760 256">'
@@ -81,7 +86,7 @@ def main():
             f.write(mark_svg(theme))
         render(mark_svg(theme), os.path.join(out, f"openfle-mark-{theme}.png"), 512)
         render(lockup_svg(theme), os.path.join(out, f"openfle-logo-{theme}.png"), 1520)
-    render(mark_svg("universal", stroke=7), os.path.join(out, "favicon.png"), 64)
+    render(favicon_svg(), os.path.join(out, "favicon.png"), 64)
 
 
 if __name__ == "__main__":

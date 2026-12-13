@@ -1,5 +1,6 @@
 <p align="center">
-  <img src="docs/images/logo/openfle-logo-universal.png" alt="OpenFLE" width="380">
+  <img src="docs/images/logo/openfle-logo-light.png#gh-light-mode-only" alt="OpenFLE" width="380">
+  <img src="docs/images/logo/openfle-logo-dark.png#gh-dark-mode-only" alt="OpenFLE" width="380">
 </p>
 
 # OpenFLE for Spring Data MongoDB
