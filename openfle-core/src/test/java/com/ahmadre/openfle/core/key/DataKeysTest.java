@@ -212,6 +212,93 @@ class DataKeysTest {
                 'a', 'b');
     }
 
+    @Test
+    void active_ofTwoScopes_usesDifferentKeyMaterial() {
+        byte[] a = keys.active("a").aead().seal(NONCE, AAD, AAD);
+        byte[] b = keys.active("b").aead().seal(NONCE, AAD, AAD);
+
+        assertThat(a).isNotEqualTo(b);
+    }
+
+    @Test
+    void byId_withinTtl_servesFromCache_andAfterTtlReadsStoreAgain() {
+        var id = keys.active("default").id();
+        keys.rotate("default");
+        assertThat(keys.byId(id)).isNotNull();
+        store.delete(id);
+
+        clock.advance(TTL.minusSeconds(1));
+        assertThat(keys.byId(id).id()).isEqualTo(id);
+
+        clock.advance(Duration.ofSeconds(2));
+        assertThatThrownBy(() -> keys.byId(id)).isInstanceOf(UnknownDataKeyException.class);
+    }
+
+    @Test
+    void active_afterByIdOfSameKey_unwrapsOnlyOnce() {
+        var id = keys.active("default").id();
+        var counting = new CountingEncryptor(new LocalKeyEncryptor(Map.of("old", OLD), "old"));
+        var fresh = new DataKeys(store, counting, TTL, clock);
+
+        fresh.byId(id);
+        fresh.active("default");
+        fresh.active("default");
+
+        assertThat(counting.unwraps).isEqualTo(1);
+    }
+
+    @Test
+    void active_whenStoreKeepsNoActiveKey_throws() {
+        DataKeyStore forgetful = new DataKeyStore() {
+            @Override
+            public java.util.Optional<StoredDataKey> findById(UUID id) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<StoredDataKey> findActive(String scope) {
+                return java.util.Optional.empty();
+            }
+
+            @Override
+            public List<StoredDataKey> findAll() {
+                return List.of();
+            }
+
+            @Override
+            public boolean insertActive(StoredDataKey key) {
+                return false;
+            }
+
+            @Override
+            public boolean demote(UUID id) {
+                return false;
+            }
+
+            @Override
+            public boolean replaceWrapping(UUID id, byte[] expectedWrapped, String masterKeyId, byte[] wrapped,
+                    Instant at) {
+                return false;
+            }
+
+            @Override
+            public boolean delete(UUID id) {
+                return false;
+            }
+        };
+        var broken = new DataKeys(forgetful, new LocalKeyEncryptor(Map.of("old", OLD), "old"), TTL, clock);
+
+        assertThatThrownBy(() -> broken.active("s"))
+                .isInstanceOf(com.ahmadre.openfle.core.FieldEncryptionException.class)
+                .hasMessageContaining("s");
+    }
+
+    @Test
+    void constructor_withNegativeTtl_throws() {
+        assertThatThrownBy(() -> new DataKeys(store, new LocalKeyEncryptor(Map.of("old", OLD), "old"),
+                Duration.ofSeconds(-1), clock)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     private DataKeys keysWith(String masterKeyId) {
         return keysWith(Map.of(masterKeyId, masterKeyId.equals("old") ? OLD : NEW), masterKeyId);
     }
@@ -246,6 +333,38 @@ class DataKeysTest {
         byte[] bytes = new byte[length];
         Arrays.fill(bytes, (byte) value);
         return bytes;
+    }
+
+    /** Counts unwrap calls. */
+    static final class CountingEncryptor implements KeyEncryptor {
+
+        private final KeyEncryptor delegate;
+        private int unwraps;
+
+        CountingEncryptor(KeyEncryptor delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public String activeId() {
+            return delegate.activeId();
+        }
+
+        @Override
+        public java.util.Set<String> knownIds() {
+            return delegate.knownIds();
+        }
+
+        @Override
+        public byte[] wrap(byte[] dataKey, byte[] aad) {
+            return delegate.wrap(dataKey, aad);
+        }
+
+        @Override
+        public synchronized byte[] unwrap(String masterKeyId, byte[] wrapped, byte[] aad) {
+            unwraps++;
+            return delegate.unwrap(masterKeyId, wrapped, aad);
+        }
     }
 
     /** A clock that tests move forward by hand. */

@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "description": "Values in OpenFLE format 1 with fixed data keys and nonces. See docs/format-1.md. All binary fields are hex; plaintext of type string is UTF-8.",
+  "vectors": [
+    {
+      "comment": "text",
+      "keyScope": "default",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "user.totpSecret",
+      "type": "string",
+      "nonce": "404142434445464748494a4b4c4d4e4f5051525354555657",
+      "plaintext": "4a425357593344504548504b33505850",
+      "value": "464c0101018f1a3c2e5b7d4e9fa1c30d2e4f6a8b9c404142434445464748494a4b4c4d4e4f505152535455565734831584b9c021297cee73c68d6ab0bedf9d63e4b6d1e7825cae0516759bc369"
+    },
+    {
+      "comment": "empty text",
+      "keyScope": "default",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "user.note",
+      "type": "string",
+      "nonce": "58595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+      "plaintext": "",
+      "value": "464c0101018f1a3c2e5b7d4e9fa1c30d2e4f6a8b9c58595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f1b9c5bdec5a90076266cb86c120dadaf"
+    },
+    {
+      "comment": "text with characters outside the BMP",
+      "keyScope": "default",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "profile.displayName",
+      "type": "string",
+      "nonce": "707172737475767778797a7b7c7d7e7f8081828384858687",
+      "plaintext": "4772c3bcc39f6520f09f909d20f09d849e",
+      "value": "464c0101018f1a3c2e5b7d4e9fa1c30d2e4f6a8b9c707172737475767778797a7b7c7d7e7f8081828384858687b0bcef90c79b7ba45ec7458a280485abe6417ff2aa8fb00b3a3d099d64505325aa"
+    },
+    {
+      "comment": "bytes",
+      "keyScope": "default",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "document.blob",
+      "type": "bytes",
+      "nonce": "88898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+      "plaintext": "0001027f80feff",
+      "value": "464c0101028f1a3c2e5b7d4e9fa1c30d2e4f6a8b9c88898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fd607577ab8e07239fbe403faaeaacccd0e93b712febbd0"
+    },
+    {
+      "comment": "text in a second key scope",
+      "keyScope": "payment",
+      "dataKeyId": "3b6e9d1f-2a4c-4f8e-9b7d-6c5a4e3f2d1b",
+      "dataKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "fieldName": "customer.iban",
+      "type": "string",
+      "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7",
+      "plaintext": "44453839333730343030343430353332303133303030",
+      "value": "464c0101013b6e9d1f2a4c4f8e9b7d6c5a4e3f2d1ba0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b749cb6e7992c49d52dfc2e077862812e78a3e1a068c3b0b99246c4990e799eddf2d4d0296831a"
+    },
+    {
+      "comment": "bytes in a second key scope",
+      "keyScope": "payment",
+      "dataKeyId": "3b6e9d1f-2a4c-4f8e-9b7d-6c5a4e3f2d1b",
+      "dataKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "fieldName": "customer.mandate",
+      "type": "bytes",
+      "nonce": "b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+      "plaintext": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+      "value": "464c0101023b6e9d1f2a4c4f8e9b7d6c5a4e3f2d1bb8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecff7da4c7b17bdfe444639d41902f6ab8f855861eddc1a4204965800b0cf210458dc7844fcb49b16a68f3b77ea81341255"
+    }
+  ]
+}

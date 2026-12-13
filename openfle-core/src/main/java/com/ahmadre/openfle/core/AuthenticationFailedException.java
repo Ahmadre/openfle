@@ -16,4 +16,14 @@ public class AuthenticationFailedException extends FieldEncryptionException {
     public AuthenticationFailedException() {
         super("Authentication failed");
     }
+
+    /**
+     * Creates the exception with a message that names where the check failed, such as field name and key id.
+     * The message must never contain plaintext, ciphertext, key or nonce.
+     *
+     * @param message the message
+     */
+    public AuthenticationFailedException(String message) {
+        super(message);
+    }
 }

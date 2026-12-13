@@ -37,6 +37,19 @@ jobs:
           ./gradlew build -PbootVersion=${{ matrix.boot }} -PtestJava=${{ matrix.java }}
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_${{ matrix.java }}_X64,JAVA_HOME_25_X64
 
+  vectors:
+    if: github.event_name != 'schedule'
+    name: Format vectors, second implementation
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # XAES-256-GCM and format 1 rebuilt in Python from the spec, checked against vectors/format-1.json
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet --only-binary=:all: cryptography==51.0.1
+          "$RUNNER_TEMP/venv/bin/python" -I scripts/verify-vectors.py vectors/format-1.json
+
   slow:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Slow tests
@@ -48,4 +61,4 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - run: ./gradlew slowTest
+      - run: ./gradlew slowTest :openfle-core:pitest

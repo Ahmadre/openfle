@@ -6,3 +6,6 @@ build/
 out/
 .vscode/
 .DS_Store
+
+# jqwik keeps failed samples here
+.jqwik-database

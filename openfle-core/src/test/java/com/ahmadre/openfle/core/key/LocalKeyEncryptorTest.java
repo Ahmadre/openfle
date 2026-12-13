@@ -64,7 +64,8 @@ class LocalKeyEncryptorTest {
 
         assertThatThrownBy(() -> encryptor.unwrap("m2", wrapped, AAD))
                 .isInstanceOf(UnknownMasterKeyException.class)
-                .hasMessageContaining("m2");
+                .hasMessageContaining("m2")
+                .satisfies(e -> assertThat(((UnknownMasterKeyException) e).masterKeyId()).isEqualTo("m2"));
     }
 
     @Test

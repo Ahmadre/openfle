@@ -93,4 +93,12 @@ class Xaes256GcmTest {
         assertThatThrownBy(() -> aead.seal(new byte[12], MESSAGE, new byte[0]))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void deriveKey_withNonceOf23Bytes_throws() {
+        var aead = new Xaes256Gcm(KEY_1);
+        assertThatThrownBy(() -> aead.deriveKey(new byte[23]))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("24");
+    }
 }

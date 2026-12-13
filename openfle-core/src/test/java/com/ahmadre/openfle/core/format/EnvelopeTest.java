@@ -128,6 +128,37 @@ class EnvelopeTest {
         assertThat(Envelope.MIN_BYTES).isEqualTo(61);
     }
 
+    @Test
+    void parse_ofShortestValidValue_succeeds() {
+        var envelope = new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, ID, new byte[24], new byte[16]);
+
+        assertThat(envelope.toBytes()).hasSize(Envelope.MIN_BYTES);
+        assertThat(Envelope.parse(envelope.toBytes())).isEqualTo(envelope);
+    }
+
+    @Test
+    void parse_ofUnknownCodes_namesThemUnsigned() {
+        byte[] valid = new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, ID, new byte[24], new byte[16]).toBytes();
+
+        assertThatThrownBy(() -> Envelope.parse(with(valid, 2, 0x83))).hasMessageContaining("131");
+        assertThatThrownBy(() -> Envelope.parse(with(valid, 3, 0x83))).hasMessageContaining("131");
+        assertThatThrownBy(() -> Envelope.parse(with(valid, 4, 0x83))).hasMessageContaining("131");
+    }
+
+    @Test
+    void equalsAndHashCode_compareContent() {
+        var envelope = new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, ID, filled(24, 1), filled(16, 2));
+        var same = new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, ID, filled(24, 1), filled(16, 2));
+
+        assertThat(envelope).isEqualTo(same).hasSameHashCodeAs(same);
+        assertThat(envelope)
+            .isNotEqualTo(new Envelope(Algorithm.XAES_256_GCM, ValueType.BYTES, ID, filled(24, 1), filled(16, 2)))
+            .isNotEqualTo(new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, UUID.randomUUID(), filled(24, 1), filled(16, 2)))
+            .isNotEqualTo(new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, ID, filled(24, 9), filled(16, 2)))
+            .isNotEqualTo(new Envelope(Algorithm.XAES_256_GCM, ValueType.STRING, ID, filled(24, 1), filled(16, 9)))
+            .isNotEqualTo("not an envelope");
+    }
+
     private static byte[] with(byte[] source, int index, int value) {
         byte[] copy = source.clone();
         copy[index] = (byte) value;
