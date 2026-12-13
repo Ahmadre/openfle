@@ -7,6 +7,7 @@
 
 [![Maven Central](https://img.shields.io/maven-central/v/com.ahmadre.openfle/openfle-spring-boot-starter)](https://central.sonatype.com/namespace/com.ahmadre.openfle)
 [![CI](https://github.com/Ahmadre/openfle/actions/workflows/ci.yml/badge.svg)](https://github.com/Ahmadre/openfle/actions/workflows/ci.yml)
+[![Documentation](https://img.shields.io/badge/docs-ahmadre.github.io%2Fopenfle-D9A032)](https://ahmadre.github.io/openfle/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 OpenFLE (Open Field Level Encryption) encrypts single fields of your documents before Spring Data
@@ -123,6 +124,9 @@ The documentation below has animations for rotating keys, for the migration and 
 stored value.
 
 ## Documentation
+
+The documentation site is at **[ahmadre.github.io/openfle](https://ahmadre.github.io/openfle/)**, with
+search and the animations in both themes. The same pages are in this repository:
 
 - [Getting started](docs/getting-started.md): setup, settings, what the database sees
 - [Key management](docs/key-management.md): creating, storing and rotating keys, losing a key

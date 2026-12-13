@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: MIT
 """Builds the documentation pictures of OpenFLE: a static PNG per theme and an animated GIF.
 
-Usage: python3 diagrams.py <out-dir> [--static] [--only=<name>,<name>]
+Usage: python3 diagrams.py <out-dir> [--static] [--only=<name>,<name>] [--video-dir=<dir>] [--no-gif]
+The GIF is light (README and docs on GitHub). --video-dir also writes <name>-<theme>.mp4 (H.264) for both
+themes, which the documentation site in site/ plays.
 Needs rsvg-convert (librsvg), ffmpeg and gifsicle on the PATH, and the fonts Inter and JetBrains Mono.
 Every picture is a function of time; the static PNG shows the whole picture at once.
 """
@@ -1050,14 +1052,18 @@ def png(svg_text, path, tmp):
     subprocess.run(["rsvg-convert", "-w", str(W), "-h", str(H), "-o", path, src], check=True, env=env)
 
 
-def animate(name, scene, duration, out, tmp):
-    """Renders every frame, then encodes them with one palette for the whole GIF and no dithering, so flat areas
-    do not shimmer. A frame lasts exactly 3/100 s, the finest step a GIF keeps steady across browsers."""
+def render_frames(scene, duration, theme, tmp):
+    """Renders every frame of one theme into tmp as f0000.png, f0001.png and so on."""
     frames = int(round(duration / FRAME))
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        list(pool.map(lambda i: png(scene("light", i * FRAME), os.path.join(tmp, f"f{i:04d}.png"), tmp),
+        list(pool.map(lambda i: png(scene(theme, i * FRAME), os.path.join(tmp, f"f{i:04d}.png"), tmp),
                       range(frames)))
-    pattern = os.path.join(tmp, "f%04d.png")
+    return os.path.join(tmp, "f%04d.png")
+
+
+def gif(name, pattern, out, tmp):
+    """One palette for the whole GIF and no dithering, so flat areas do not shimmer. A frame lasts exactly
+    3/100 s, the finest step a GIF keeps steady across browsers."""
     palette = os.path.join(tmp, "palette.png")
     raw = os.path.join(tmp, "raw.gif")
     rate = f"{round(1 / FRAME, 4)}"
@@ -1068,10 +1074,23 @@ def animate(name, scene, duration, out, tmp):
     subprocess.run(["gifsicle", "-O3", "--lossy=20", raw, "-o", os.path.join(out, f"{name}.gif")], check=True)
 
 
+def videos(name, theme, pattern, out):
+    """The same frames as H.264 in MP4, which every browser plays: a quarter of the GIF, with the full colour
+    range. VP9 in WebM came out larger for these flat pictures, so there is no second format."""
+    rate = f"{round(1 / FRAME, 4)}"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", rate, "-i", pattern,
+                    "-c:v", "libx264", "-preset", "veryslow", "-tune", "animation", "-crf", "24",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an",
+                    os.path.join(out, f"{name}-{theme}.mp4")], check=True)
+
+
 def main():
     out = os.path.abspath(sys.argv[1])
     os.makedirs(out, exist_ok=True)
     only = next((a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("--only=")), list(SCENES))
+    video_dir = next((os.path.abspath(a.split("=", 1)[1]) for a in sys.argv if a.startswith("--video-dir=")), None)
+    if video_dir:
+        os.makedirs(video_dir, exist_ok=True)
     for name in only:
         scene, duration = SCENES[name]
         with tempfile.TemporaryDirectory() as tmp:
@@ -1080,8 +1099,17 @@ def main():
                 with open(os.path.join(out, f"{name}-{theme}.svg"), "w") as f:
                     f.write(static)
                 png(static, os.path.join(out, f"{name}-{theme}.png"), tmp)
-            if "--static" not in sys.argv:
-                animate(name, scene, duration, out, tmp)
+            if "--static" in sys.argv:
+                continue
+            for theme in THEMES:
+                if theme != "light" and not video_dir:
+                    continue
+                with tempfile.TemporaryDirectory() as frames:
+                    pattern = render_frames(scene, duration, theme, frames)
+                    if theme == "light" and "--no-gif" not in sys.argv:
+                        gif(name, pattern, out, frames)
+                    if video_dir:
+                        videos(name, theme, pattern, video_dir)
 
 
 if __name__ == "__main__":
