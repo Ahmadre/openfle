@@ -1,0 +1,130 @@
+/*
+ * Copyright (c) 2026 - Rebar Ahmad
+ * SPDX-License-Identifier: MIT
+ */
+package com.ahmadre.openfle.mongodb;
+
+import static com.mongodb.client.model.Filters.eq;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.ahmadre.openfle.core.format.Envelope;
+import com.ahmadre.openfle.mongodb.sample.Account;
+import com.ahmadre.openfle.mongodb.support.MongoContainer;
+import com.mongodb.WriteConcern;
+import com.mongodb.client.ClientSession;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoDatabase;
+import com.mongodb.client.model.FindOneAndUpdateOptions;
+import com.mongodb.client.model.InsertOneModel;
+import com.mongodb.client.model.ReplaceOptions;
+import com.mongodb.client.model.UpdateOneModel;
+import com.mongodb.client.model.UpdateOptions;
+import com.mongodb.client.model.Updates;
+import java.util.List;
+import java.util.UUID;
+import org.bson.BsonDocument;
+import org.bson.Document;
+import org.bson.types.Binary;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class EncryptedFieldWriteGuardIntegrationTest {
+
+    private static final Binary OPENFLE_VALUE = new Binary(Envelope.BSON_SUBTYPE, new byte[] {1, 2, 3});
+
+    private final List<EncryptedFieldLocation> locations =
+            new EncryptedFieldScanner().scan(EncryptedFieldScannerTest.context(Account.class));
+    private final MongoClient guarded = new EncryptedFieldWriteGuard(() -> locations).guard(MongoContainer.client());
+    private final String databaseName = "guard_" + UUID.randomUUID().toString().replace("-", "");
+
+    private MongoDatabase database;
+    private MongoCollection<Document> accounts;
+
+    @BeforeEach
+    void setUp() {
+        database = guarded.getDatabase(databaseName);
+        accounts = database.getCollection("accounts");
+        MongoContainer.client().getDatabase(databaseName).getCollection("accounts")
+                .insertOne(new Document("_id", "a").append("secret", OPENFLE_VALUE).append("name", "n"));
+    }
+
+    @AfterEach
+    void dropDatabase() {
+        MongoContainer.client().getDatabase(databaseName).drop();
+    }
+
+    @Test
+    void aGuardedClient_refusesAnUnencryptedValueForAnEncryptedField_andTheDocumentStaysAsItWas() {
+        assertThatThrownBy(() -> accounts.updateOne(eq("_id", "a"), Updates.set("secret", "plain")))
+                .isInstanceOf(UnencryptedWriteException.class).hasMessageContaining("accounts");
+        assertThatThrownBy(() -> accounts.updateMany(eq("_id", "a"), Updates.inc("secret", 1)))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.findOneAndUpdate(eq("_id", "a"),
+                List.of(BsonDocument.parse("{\"$set\": {\"secret\": \"$name\"}}"))))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.insertOne(new Document("_id", "b").append("secret", "plain")))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.insertMany(List.of(new Document("_id", "c").append("secret", "plain"))))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.replaceOne(eq("_id", "a"), new Document("secret", "plain"),
+                new ReplaceOptions())).isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.findOneAndReplace(eq("_id", "a"), new Document("secret", "plain")))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.bulkWrite(List.of(
+                new InsertOneModel<>(new Document("_id", "d").append("name", "ok")),
+                new UpdateOneModel<>(eq("_id", "a"), Updates.set("profile.note", "plain")))))
+                .isInstanceOf(UnencryptedWriteException.class);
+
+        assertThat(accounts.countDocuments()).isEqualTo(1);
+        assertThat(accounts.find(eq("_id", "a")).first().get("secret")).isEqualTo(OPENFLE_VALUE);
+    }
+
+    @Test
+    void anUpsert_whoseFilterWouldPutAnUnencryptedValueIntoAnEncryptedField_isRefused() {
+        UpdateOptions upsert = new UpdateOptions().upsert(true);
+        assertThatThrownBy(() -> accounts.updateOne(eq("secret", "plain"), Updates.set("name", "x"), upsert))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.updateMany(eq("profile.note", "plain"), Updates.set("name", "x"), upsert))
+                .isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.findOneAndUpdate(eq("secret", "plain"), Updates.set("name", "x"),
+                new FindOneAndUpdateOptions().upsert(true))).isInstanceOf(UnencryptedWriteException.class);
+        assertThatThrownBy(() -> accounts.bulkWrite(List.of(new UpdateOneModel<>(eq("secret", "plain"),
+                Updates.set("name", "x"), upsert)))).isInstanceOf(UnencryptedWriteException.class);
+
+        accounts.updateOne(eq("secret", "plain"), Updates.set("name", "x"));
+        accounts.updateOne(eq("_id", "g"), Updates.set("name", "x"), upsert);
+        assertThat(accounts.countDocuments()).isEqualTo(2);
+        assertThat(accounts.countDocuments(eq("secret", "plain"))).isZero();
+    }
+
+    @Test
+    void collectionsAndDatabasesDerivedFromAGuardedOne_andWritesInASession_areGuarded_too() {
+        MongoCollection<Document> derived = guarded.getDatabase(databaseName).withWriteConcern(WriteConcern.MAJORITY)
+                .getCollection("accounts").withWriteConcern(WriteConcern.W1);
+        assertThatThrownBy(() -> derived.updateOne(eq("_id", "a"), Updates.set("secret", "plain")))
+                .isInstanceOf(UnencryptedWriteException.class);
+        MongoCollection<BsonDocument> typed = database.getCollection("accounts", BsonDocument.class);
+        assertThatThrownBy(() -> typed.insertOne(BsonDocument.parse("{\"_id\": \"e\", \"secret\": \"plain\"}")))
+                .isInstanceOf(UnencryptedWriteException.class);
+        try (ClientSession session = guarded.startSession()) {
+            assertThatThrownBy(() -> accounts.updateOne(session, eq("_id", "a"), Updates.set("secret", "plain")))
+                    .isInstanceOf(UnencryptedWriteException.class);
+        }
+    }
+
+    @Test
+    void openFleValues_null_unset_andOtherFieldsAndCollections_areWritten() {
+        accounts.updateOne(eq("_id", "a"), Updates.combine(Updates.set("secret", OPENFLE_VALUE),
+                Updates.set("name", "renamed"), Updates.unset("blob")));
+        accounts.insertOne(new Document("_id", "f").append("secret", null).append("profile",
+                new Document("note", OPENFLE_VALUE)));
+        database.getCollection("others").insertOne(new Document("secret", "plain"));
+
+        assertThat(accounts.find(eq("_id", "a")).first().getString("name")).isEqualTo("renamed");
+        assertThat(accounts.countDocuments()).isEqualTo(2);
+        assertThat(database.getCollection("others").countDocuments()).isEqualTo(1);
+    }
+}

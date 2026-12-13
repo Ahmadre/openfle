@@ -6,6 +6,8 @@ package com.ahmadre.openfle.boot;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.springframework.data.mongodb.core.query.Criteria.where;
+import static org.springframework.data.mongodb.core.query.Query.query;
 
 import com.ahmadre.openfle.boot.sample.Account;
 import com.ahmadre.openfle.core.FieldContext;
@@ -19,6 +21,9 @@ import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.core.key.RevokedDataKeyException;
 import com.ahmadre.openfle.mongodb.MongoDataKeyStore;
 import com.ahmadre.openfle.mongodb.PlaintextRejectedException;
+import com.ahmadre.openfle.mongodb.UnencryptedWriteException;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoCollection;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.util.Arrays;
@@ -45,6 +50,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.BasicUpdate;
+import org.springframework.data.mongodb.core.query.Update;
 
 class OpenFleAutoConfigurationTest {
 
@@ -264,10 +271,51 @@ class OpenFleAutoConfigurationTest {
                 .withPropertyValues("openfle.master-keys[0].id=k1", "openfle.master-keys[0].value=" + K1)
                 .run(ctx -> {
                     MongoTemplate template = ctx.getBean(MongoTemplate.class);
-                    template.getCollection("accounts").insertOne(new Document("_id", "a1")
-                            .append("secret", "legacy:terces"));
+                    unguarded(template).insertOne(new Document("_id", "a1").append("secret", "legacy:terces"));
 
                     assertThat(template.findById("a1", Account.class).secret).isEqualTo("secret");
+                });
+    }
+
+    @Test
+    void writeGuard_refusesAnUnencryptedValueForAnEncryptedField_throughTheTemplateAndTheDriver() {
+        runner.withUserConfiguration(WithAccount.class)
+                .withPropertyValues("openfle.master-keys[0].id=k1", "openfle.master-keys[0].value=" + K1)
+                .run(ctx -> {
+                    MongoTemplate template = ctx.getBean(MongoTemplate.class);
+                    Account account = new Account();
+                    account.id = "a1";
+                    account.secret = "s";
+                    template.save(account);
+                    Object stored = unguarded(template).find().first().get("secret");
+
+                    assertThat(rootOf(catchThrowable(() -> template.updateFirst(query(where("_id").is("a1")),
+                            new Update().set("secret", 1), Account.class))))
+                            .isInstanceOf(UnencryptedWriteException.class);
+                    assertThat(rootOf(catchThrowable(() -> template.updateFirst(query(where("_id").is("a1")),
+                            new BasicUpdate("{'$set': {'secret': 'plain'}}"), "accounts"))))
+                            .isInstanceOf(UnencryptedWriteException.class);
+                    MongoCollection<Document> viaClient = ctx.getBean(MongoClient.class)
+                            .getDatabase(template.getDb().getName()).getCollection("accounts");
+                    assertThat(catchThrowable(() -> viaClient.insertOne(new Document("_id", "a2")
+                            .append("secret", "plain")))).isInstanceOf(UnencryptedWriteException.class);
+
+                    assertThat(unguarded(template).countDocuments()).isEqualTo(1);
+                    assertThat(unguarded(template).find().first().get("secret")).isEqualTo(stored);
+                });
+    }
+
+    @Test
+    void writeGuard_switchedOff_letsTheWriteThrough() {
+        runner.withUserConfiguration(WithAccount.class)
+                .withPropertyValues("openfle.master-keys[0].id=k1", "openfle.master-keys[0].value=" + K1,
+                        "openfle.write-guard=false")
+                .run(ctx -> {
+                    MongoTemplate template = ctx.getBean(MongoTemplate.class);
+                    ctx.getBean(MongoClient.class).getDatabase(template.getDb().getName()).getCollection("accounts")
+                            .insertOne(new Document("_id", "a2").append("secret", "plain"));
+
+                    assertThat(unguarded(template).find().first().getString("secret")).isEqualTo("plain");
                 });
     }
 
@@ -352,6 +400,11 @@ class OpenFleAutoConfigurationTest {
         byte[] bytes = new byte[32];
         Arrays.fill(bytes, fill);
         return Base64.getEncoder().encodeToString(bytes);
+    }
+
+    /** The collection on a client of its own, for writing what the application never would. */
+    private static MongoCollection<Document> unguarded(MongoTemplate template) {
+        return MongoContainer.client().getDatabase(template.getDb().getName()).getCollection("accounts");
     }
 
     /** The innermost cause, or the failure itself when the context got it unwrapped. */

@@ -26,6 +26,10 @@ unchanged.
 - `openfle.revoked-data-keys` and a `DataKeys` constructor with revoked ids: a revoked data key is
   never used to encrypt, is demoted when the key collection names it as active, and values under it
   are not read (`RevokedDataKeyException`).
+- Starter: a write guard on the application's `MongoClient` refuses inserts, replacements,
+  updates, update pipelines, upserts and bulk writes that would put anything but an OpenFLE value
+  or `null` into an encrypted field, also through `@Field` names, map keys and array positions.
+  `openfle.write-guard=false` turns it off; `EncryptedFieldWriteGuard` wraps a client of your own.
 
 ### Changed
 

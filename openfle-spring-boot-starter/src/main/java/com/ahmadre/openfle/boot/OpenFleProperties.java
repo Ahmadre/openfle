@@ -60,6 +60,12 @@ public class OpenFleProperties {
      */
     private List<UUID> revokedDataKeys = new ArrayList<>();
 
+    /**
+     * Whether the application's {@code MongoClient} refuses writes that would put anything but an OpenFLE value or
+     * {@code null} into an encrypted field.
+     */
+    private boolean writeGuard = true;
+
     /** OpenBao Transit as key service; used when {@code openfle.openbao.address} is set. */
     private final OpenBao openbao = new OpenBao();
 
@@ -133,6 +139,14 @@ public class OpenFleProperties {
 
     public void setRevokedDataKeys(List<UUID> revokedDataKeys) {
         this.revokedDataKeys = revokedDataKeys;
+    }
+
+    public boolean isWriteGuard() {
+        return writeGuard;
+    }
+
+    public void setWriteGuard(boolean writeGuard) {
+        this.writeGuard = writeGuard;
     }
 
     public OpenBao getOpenbao() {
