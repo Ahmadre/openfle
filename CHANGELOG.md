@@ -33,6 +33,11 @@ unchanged.
   operands `Update.unset` and hand-written `$unset` send. Any other number or boolean throws
   `IllegalArgumentException` before anything is sent.
 
+### Fixed
+
+- Fields of an `@Unwrapped` type are found under their stored name with the prefix, so the startup
+  check covers them and the migration encrypts and re-encrypts them.
+
 ## [1.0.0] - 2026-12-13
 
 First stable release. Value format 1 and the documents in `openfle_keys` are frozen.
