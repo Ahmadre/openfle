@@ -27,14 +27,15 @@ import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
 
 /**
  * Sets up OpenFLE on top of Boot's Spring Data MongoDB. Every bean gives way to one the application defines itself.
- * The key encryptor exists only when {@code openfle.master-keys} is set; the beans that need a key exist only with a
- * key encryptor. Without encrypted fields the library stays idle and needs no key.
+ * The key encryptor exists only when {@code openfle.master-keys} or {@code openfle.openbao.address} is set; the beans
+ * that need a key exist only with a key encryptor. Without encrypted fields the library stays idle and needs no key.
  */
 @AutoConfiguration(afterName = "org.springframework.boot.data.mongodb.autoconfigure.DataMongoAutoConfiguration")
 @ConditionalOnBean({ MongoDatabaseFactory.class, MongoMappingContext.class, MongoCustomConversions.class })
 @EnableConfigurationProperties(OpenFleProperties.class)
 // The order matters: the key encryptor must be registered before the beans that need it are looked at.
-@Import({ OpenFleKeyEncryptorConfiguration.class, OpenFleEncryptionConfiguration.class,
+@Import({ OpenFleOpenBaoConfiguration.class, OpenFleKeyEncryptorConfiguration.class,
+        OpenFleEncryptionConfiguration.class,
         OpenFleHealthConfiguration.class, OpenFleActuatorConfiguration.class })
 public final class OpenFleAutoConfiguration {
 

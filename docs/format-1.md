@@ -72,7 +72,9 @@ Data keys are 32 random bytes, one active key per key scope. They are stored wra
 own key encryptor wraps them with XAES-256-GCM under a 256-bit master key: nonce (24) ‖ encrypted key (32) ‖
 tag (16), 72 bytes in all. The associated data for wrapping is `46 4C 4B 01` ("FLK" and version 1) ‖ the key id
 (16 bytes, big endian) ‖ the key scope in UTF-8, so a wrapped key cannot be moved to another id or scope. The
-wrapping and the documents in `openfle_keys` are frozen from release 1.0.0 on, like format 1.
+wrapping and the documents in `openfle_keys` are frozen from release 1.0.0 on, like format 1. A key management
+service stores its own result instead; OpenBao Transit stores its ciphertext (`vault:v<version>:...`) as ASCII
+bytes, with the same associated data.
 
 ## Test vectors
 

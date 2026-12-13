@@ -49,11 +49,13 @@ Rules:
 
 ### A key management service instead of a local key
 
-Instead of `openfle.master-keys`, an application can define its own `KeyEncryptor` bean, for
-example one that calls a key management service. The starter then uses it and creates no local
-key. A `KeyEncryptor` must wrap data keys only symmetrically with 256-bit keys (such as an AES-256
-key inside the service) or with ML-KEM, possibly in a hybrid scheme. RSA-OAEP and ECIES are not
-allowed: a wrapped data key recorded today could be unwrapped later with a quantum computer.
+A key management service is the better place for a master key: the key never leaves the service,
+access is checked and recorded there, and the application holds only a credential that can be
+revoked. OpenFLE has a module for OpenBao Transit (section 5). For another service, define a
+`KeyEncryptor` bean; the starter then uses it and creates no local key. A `KeyEncryptor` must wrap
+data keys only symmetrically with 256-bit keys (such as an AES-256 key inside the service) or with
+ML-KEM, possibly in a hybrid scheme. RSA-OAEP and ECIES are not allowed: a wrapped data key
+recorded today could be unwrapped later with a quantum computer.
 
 ## 2. Rotate the master key
 
@@ -152,3 +154,122 @@ still hold the old key in their cache can read for up to `openfle.key-cache-ttl`
 If a master key may have leaked, rotate it (section 2). Rotation keeps the data keys, so if the
 database may have been copied together with the leaked master key, rotate the data keys as well
 (section 3).
+
+## 5. OpenBao Transit as key service
+
+From release 1.1.0 on, the module `openfle-openbao` wraps data keys with a key in the Transit
+engine of [OpenBao](https://openbao.org). The master key stays inside OpenBao. The application
+sends a data key to be wrapped when it creates one and to be unwrapped when it first needs it;
+after that the data key is in the key cache for `openfle.key-cache-ttl`. OpenFLE's associated data
+goes along as `associated_data`, so a wrapped data key opens only for its own id and key scope.
+
+```kotlin
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.1.0")
+implementation("com.ahmadre.openfle:openfle-openbao:1.1.0")
+```
+
+The module itself needs no Spring; `OpenBaoKeyEncryptor` and `OpenBaoClient` can be used on their
+own.
+
+### Set up the key in OpenBao
+
+```sh
+bao secrets enable transit
+bao write -f transit/keys/my-app type=aes256-gcm96
+```
+
+Leave `exportable` and `allow_plaintext_backup` off. Give the application a policy with exactly
+what OpenFLE needs and nothing else:
+
+```hcl
+path "transit/encrypt/my-app" { capabilities = ["update"] }
+path "transit/decrypt/my-app" { capabilities = ["update"] }
+path "transit/keys/my-app"    { capabilities = ["read"] }
+```
+
+`read` on the key returns its metadata (versions and settings), never key material.
+
+### Configure the application
+
+```properties
+openfle.openbao.address=https://openbao.internal:8200
+openfle.openbao.ca-cert=/etc/openbao/ca.pem
+openfle.openbao.key=my-app
+openfle.openbao.auth.method=kubernetes
+openfle.openbao.auth.role=my-app
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `openfle.openbao.address` | | Address of OpenBao. Setting it turns OpenBao on. Plain `http` is accepted only for `localhost`, `127.0.0.1` and `::1`. |
+| `openfle.openbao.ca-cert` | JDK trust store | PEM file with the CA certificates to trust, instead of the JDK's. |
+| `openfle.openbao.mount` | `transit` | Where the Transit engine is mounted. |
+| `openfle.openbao.key` | | Name of the Transit key. |
+| `openfle.openbao.timeout` | `5s` | Time limit for connecting and for each answer. |
+| `openfle.openbao.auth.method` | | `token`, `approle` or `kubernetes`. |
+| `openfle.openbao.auth.token-file` | | With `token`: file holding the token. |
+| `openfle.openbao.auth.role-id` | | With `approle`: the role id. |
+| `openfle.openbao.auth.secret-id-file` | | With `approle`: file holding the secret id. |
+| `openfle.openbao.auth.role` | | With `kubernetes`: the OpenBao role bound to the service account. |
+| `openfle.openbao.auth.jwt-file` | `/var/run/secrets/kubernetes.io/serviceaccount/token` | With `kubernetes`: the service account token. |
+| `openfle.openbao.auth.mount` | `approle` or `kubernetes` | Where the sign-in method is mounted. |
+
+Secrets are always read from files, never set as values, and read again at every sign-in, so a
+rotated service account token or secret id is picked up without a restart. OpenFLE signs in again
+before a token runs out, and once more when OpenBao refuses a token; if that fails too, the call
+fails. Error messages name the address, the path and the status, never a token or a secret id.
+
+In Kubernetes, use `kubernetes`. Outside Kubernetes, use `approle` and deliver the secret id as a
+file through your platform's secret mechanism. Keep `token` for development.
+
+The master key id of a data key wrapped by OpenBao is `openbao:<mount>/<key>`, for example
+`openbao:transit/my-app`; the health detail `dataKeysByMasterKey` counts by this id. The stored
+wrapped key is OpenBao's ciphertext (`vault:v1:...`), not the 72-byte form of section 1.
+
+Before the application starts, OpenFLE wraps and unwraps a throwaway data key once and reads the
+key's versions. A wrong address, certificate, token or policy stops the start with a message that
+says which. The health component `openfleKms` reports whether OpenBao is reachable, initialized and
+unsealed, with its address and version; it is down when OpenBao is sealed or cannot be reached.
+
+### When OpenBao is not available
+
+Data keys already in the key cache keep working for up to `openfle.key-cache-ttl`. Reading or
+writing a value whose data key is not in the cache fails with `OpenBaoException`. A new instance
+does not start. Run OpenBao with the same care as the database: highly available or with a
+restart plan, its storage backed up, and its unseal or recovery keys kept apart from the backups.
+
+### Rotate the Transit key
+
+```sh
+bao write -f transit/keys/my-app/rotate
+```
+
+This adds a version to the key; new data keys are wrapped with it at once. OpenFLE looks the
+newest version up at most once a minute. At the next start (`openfle.rewrap-on-startup`) or with
+`KeyRotation.rewrapDataKeys()`, every data key under an older version is wrapped again. Raise
+`min_decryption_version` on the key only after that has run, or the data keys still under an
+older version can no longer be unwrapped.
+
+### Move from a local master key to OpenBao
+
+Step 1: keep `openfle.master-keys` and add the `openfle.openbao` settings. OpenBao becomes the
+active master key, and at startup every data key is wrapped again by OpenBao:
+
+```properties
+openfle.master-keys[0].id=2026-12
+openfle.master-keys[0].value=${OPENFLE_MASTER_KEY}
+openfle.openbao.address=https://openbao.internal:8200
+openfle.openbao.key=my-app
+openfle.openbao.auth.method=kubernetes
+openfle.openbao.auth.role=my-app
+```
+
+Step 2: once `dataKeysByMasterKey` in the health component `openfle` lists only
+`openbao:transit/my-app`, remove `openfle.master-keys`. Keep the old master key safe for as long
+as you keep backups that need it.
+
+To go back, put the local master key in again, set `openfle.active-master-key` to its id and
+restart; the data keys move back the same way. Then remove the `openfle.openbao` settings.
+
+The sample application has step 1 as the profile `openbao`, and its end-to-end test runs it
+against OpenBao.

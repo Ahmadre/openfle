@@ -4,10 +4,12 @@
  */
 package com.ahmadre.openfle.boot;
 
+import com.ahmadre.openfle.core.key.CompositeKeyEncryptor;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.mongodb.FieldEncryptionConfigurationException;
 import com.ahmadre.openfle.mongodb.PlaintextRead;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -50,6 +52,9 @@ public class OpenFleProperties {
 
     /** Documents per batch read during the migration. */
     private int migrationBatchSize = 200;
+
+    /** OpenBao Transit as key service; used when {@code openfle.openbao.address} is set. */
+    private final OpenBao openbao = new OpenBao();
 
     public List<MasterKey> getMasterKeys() {
         return masterKeys;
@@ -115,12 +120,63 @@ public class OpenFleProperties {
         this.migrationBatchSize = migrationBatchSize;
     }
 
+    public OpenBao getOpenbao() {
+        return openbao;
+    }
+
     /**
      * Builds the key encryptor from the configured master keys. Messages name ids and property names, never values,
      * and carry no cause that could.
      */
     KeyEncryptor keyEncryptor() {
+        Map<String, byte[]> keys = decodedMasterKeys();
+        try {
+            if (keys.isEmpty()) {
+                throw new FieldEncryptionConfigurationException("openfle.master-keys is empty");
+            }
+            return new LocalKeyEncryptor(keys, activeId(keys));
+        } finally {
+            keys.values().forEach(bytes -> Arrays.fill(bytes, (byte) 0));
+        }
+    }
+
+    /**
+     * Combines a key service with the configured master keys, if there are any. The key service is active unless
+     * {@code openfle.active-master-key} names one of the master keys; that is how one moves to the service and,
+     * if need be, back.
+     */
+    KeyEncryptor keyEncryptorWith(KeyEncryptor service) {
+        String serviceId = service.activeId();
+        boolean activeSet = activeMasterKey != null && !activeMasterKey.isBlank();
+        Map<String, byte[]> keys = decodedMasterKeys();
+        try {
+            if (keys.isEmpty()) {
+                if (activeSet && !activeMasterKey.equals(serviceId)) {
+                    throw new FieldEncryptionConfigurationException("openfle.active-master-key is " + activeMasterKey
+                            + ", but the only master key is the key service's " + serviceId);
+                }
+                return service;
+            }
+            String active = activeSet ? activeMasterKey : serviceId;
+            if (!active.equals(serviceId) && !keys.containsKey(active)) {
+                throw new FieldEncryptionConfigurationException("openfle.active-master-key is " + active
+                        + ", which is neither in openfle.master-keys (" + String.join(", ", keys.keySet())
+                        + ") nor the key service's " + serviceId);
+            }
+            if (keys.containsKey(serviceId)) {
+                throw new FieldEncryptionConfigurationException("Master key id " + serviceId
+                        + " is used both in openfle.master-keys and by the key service");
+            }
+            String localActive = keys.containsKey(active) ? active : keys.keySet().iterator().next();
+            return new CompositeKeyEncryptor(List.of(new LocalKeyEncryptor(keys, localActive), service), active);
+        } finally {
+            keys.values().forEach(bytes -> Arrays.fill(bytes, (byte) 0));
+        }
+    }
+
+    private Map<String, byte[]> decodedMasterKeys() {
         Map<String, byte[]> keys = new LinkedHashMap<>();
+        boolean done = false;
         try {
             for (int i = 0; i < masterKeys.size(); i++) {
                 MasterKey key = masterKeys.get(i);
@@ -134,12 +190,12 @@ public class OpenFleProperties {
                 }
                 keys.put(id, decode(id, key.value()));
             }
-            if (keys.isEmpty()) {
-                throw new FieldEncryptionConfigurationException("openfle.master-keys is empty");
-            }
-            return new LocalKeyEncryptor(keys, activeId(keys));
+            done = true;
+            return keys;
         } finally {
-            keys.values().forEach(bytes -> Arrays.fill(bytes, (byte) 0));
+            if (!done) {
+                keys.values().forEach(bytes -> Arrays.fill(bytes, (byte) 0));
+            }
         }
     }
 
@@ -188,7 +244,7 @@ public class OpenFleProperties {
                 .collect(Collectors.joining(", ", "[", "]")) + ", activeMasterKey=" + activeMasterKey
                 + ", keyCollection=" + keyCollection + ", keyCacheTtl=" + keyCacheTtl + ", plaintextRead="
                 + plaintextRead + ", migrateOnStartup=" + migrateOnStartup + ", rewrapOnStartup=" + rewrapOnStartup
-                + ", migrationBatchSize=" + migrationBatchSize + "]";
+                + ", migrationBatchSize=" + migrationBatchSize + ", openbao=" + openbao + "]";
     }
 
     /** One master key: an id and the key as standard Base64 of exactly 32 bytes. */
@@ -225,5 +281,174 @@ public class OpenFleProperties {
         public String toString() {
             return "MasterKey[id=" + id + ", value=" + (value == null ? "not set" : "hidden") + "]";
         }
+    }
+
+    /** OpenBao Transit as key service. */
+    public static class OpenBao {
+
+        /** Address of OpenBao, https (plain http only on localhost). Setting it turns OpenBao on. */
+        private String address;
+
+        /** PEM file with the CA certificates to trust instead of the JDK's. */
+        private Path caCert;
+
+        /** Where the Transit engine is mounted. */
+        private String mount = "transit";
+
+        /** Name of the Transit key that wraps the data keys. */
+        private String key;
+
+        /** Time limit for connecting to OpenBao and for each answer. */
+        private Duration timeout = Duration.ofSeconds(5);
+
+        /** How to sign in to OpenBao. */
+        private final Auth auth = new Auth();
+
+        public String getAddress() {
+            return address;
+        }
+
+        public void setAddress(String address) {
+            this.address = address;
+        }
+
+        public Path getCaCert() {
+            return caCert;
+        }
+
+        public void setCaCert(Path caCert) {
+            this.caCert = caCert;
+        }
+
+        public String getMount() {
+            return mount;
+        }
+
+        public void setMount(String mount) {
+            this.mount = mount;
+        }
+
+        public String getKey() {
+            return key;
+        }
+
+        public void setKey(String key) {
+            this.key = key;
+        }
+
+        public Duration getTimeout() {
+            return timeout;
+        }
+
+        public void setTimeout(Duration timeout) {
+            this.timeout = timeout;
+        }
+
+        public Auth getAuth() {
+            return auth;
+        }
+
+        @Override
+        public String toString() {
+            return "OpenBao[address=" + address + ", caCert=" + caCert + ", mount=" + mount + ", key=" + key
+                    + ", timeout=" + timeout + ", auth=" + auth + "]";
+        }
+    }
+
+    /** How to sign in to OpenBao. Secrets are read from files, never set as values. */
+    public static class Auth {
+
+        /** The sign-in method. */
+        private AuthMethod method;
+
+        /** With method token: the file holding the token. */
+        private Path tokenFile;
+
+        /** With method approle: the role id. */
+        private String roleId;
+
+        /** With method approle: the file holding the secret id. */
+        private Path secretIdFile;
+
+        /** With method kubernetes: the OpenBao role bound to the service account. */
+        private String role;
+
+        /** With method kubernetes: the service account token. */
+        private Path jwtFile = Path.of("/var/run/secrets/kubernetes.io/serviceaccount/token");
+
+        /** Where the sign-in method is mounted; approle or kubernetes when not set. */
+        private String mount;
+
+        public AuthMethod getMethod() {
+            return method;
+        }
+
+        public void setMethod(AuthMethod method) {
+            this.method = method;
+        }
+
+        public Path getTokenFile() {
+            return tokenFile;
+        }
+
+        public void setTokenFile(Path tokenFile) {
+            this.tokenFile = tokenFile;
+        }
+
+        public String getRoleId() {
+            return roleId;
+        }
+
+        public void setRoleId(String roleId) {
+            this.roleId = roleId;
+        }
+
+        public Path getSecretIdFile() {
+            return secretIdFile;
+        }
+
+        public void setSecretIdFile(Path secretIdFile) {
+            this.secretIdFile = secretIdFile;
+        }
+
+        public String getRole() {
+            return role;
+        }
+
+        public void setRole(String role) {
+            this.role = role;
+        }
+
+        public Path getJwtFile() {
+            return jwtFile;
+        }
+
+        public void setJwtFile(Path jwtFile) {
+            this.jwtFile = jwtFile;
+        }
+
+        public String getMount() {
+            return mount;
+        }
+
+        public void setMount(String mount) {
+            this.mount = mount;
+        }
+
+        @Override
+        public String toString() {
+            return "Auth[method=" + method + ", tokenFile=" + tokenFile + ", roleId=" + roleId + ", secretIdFile="
+                    + secretIdFile + ", role=" + role + ", jwtFile=" + jwtFile + ", mount=" + mount + "]";
+        }
+    }
+
+    /** How OpenFLE signs in to OpenBao. */
+    public enum AuthMethod {
+        /** A token read from a file. */
+        TOKEN,
+        /** An AppRole with a secret id read from a file. */
+        APPROLE,
+        /** The pod's Kubernetes service account token. */
+        KUBERNETES
     }
 }

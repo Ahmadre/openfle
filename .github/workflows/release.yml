@@ -82,9 +82,9 @@ jobs:
         run: |
           ./gradlew --no-configuration-cache -PbootVersion=4.0.10 -Pversion="$VERSION" \
             :openfle-core:cyclonedxDirectBom :openfle-spring-data-mongodb:cyclonedxDirectBom \
-            :openfle-spring-boot-starter:cyclonedxDirectBom
+            :openfle-openbao:cyclonedxDirectBom :openfle-spring-boot-starter:cyclonedxDirectBom
           mkdir -p "$RUNNER_TEMP/sbom"
-          for module in openfle-core openfle-spring-data-mongodb openfle-spring-boot-starter; do
+          for module in openfle-core openfle-spring-data-mongodb openfle-openbao openfle-spring-boot-starter; do
             cp "$module/build/reports/cyclonedx-direct/bom.json" "$RUNNER_TEMP/sbom/$module-$VERSION.cdx.json"
           done
 

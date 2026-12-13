@@ -42,4 +42,18 @@ public interface KeyEncryptor {
      * @throws com.ahmadre.openfle.core.AuthenticationFailedException if the wrapped key or the data does not match
      */
     byte[] unwrap(String masterKeyId, byte[] wrapped, byte[] aad);
+
+    /**
+     * Tells whether a wrapped data key is under the newest version of its master key. A key management service that
+     * rotates a master key by adding versions answers {@code false} for keys wrapped under an older version, so that
+     * {@link DataKeys#rewrapAll()} wraps them again. Must not call the service for every key; the answer may be
+     * cached.
+     *
+     * @param masterKeyId the master key the data key was wrapped with
+     * @param wrapped the output of {@link #wrap}
+     * @return {@code true} unless the wrapping should be renewed; {@code true} by default
+     */
+    default boolean isCurrent(String masterKeyId, byte[] wrapped) {
+        return true;
+    }
 }

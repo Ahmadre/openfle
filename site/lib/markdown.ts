@@ -158,7 +158,7 @@ function rehypeDiagrams() {
 // variables, so switching the theme needs no second copy of a snippet. Nothing about it reaches the browser.
 
 let highlighter: Highlighter | undefined;
-const LANGS = ['java', 'kotlin', 'xml', 'properties', 'sh', 'bash', 'json', 'yaml', 'python'];
+const LANGS = ['java', 'kotlin', 'xml', 'properties', 'sh', 'bash', 'json', 'yaml', 'python', 'hcl'];
 
 async function getHighlighter(): Promise<Highlighter> {
   highlighter ??= await createHighlighter({ themes: ['github-light', 'github-dark'], langs: LANGS });

@@ -68,7 +68,7 @@ public final class StartupValidator {
         if (encryptor == null) {
             throw new FieldEncryptionConfigurationException("There are encrypted fields (" + locations.get(0).owner()
                     .getName() + "." + locations.get(0).property() + " and others) but no master key; set"
-                    + " openfle.master-keys or provide a KeyEncryptor bean");
+                    + " openfle.master-keys or openfle.openbao.address, or provide a KeyEncryptor bean");
         }
         locations.forEach(this::checkWiring);
         checkRoundTrip(encryptor);

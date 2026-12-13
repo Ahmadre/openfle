@@ -141,6 +141,7 @@ search and the animations in both themes. The same pages are in this repository:
 |---|---|
 | `openfle-core` | XAES-256-GCM, the value format and key handling. Depends on the JDK only. |
 | `openfle-spring-data-mongodb` | Annotation, converters, key store, migration and key rotation for Spring Data MongoDB |
+| `openfle-openbao` | Wraps data keys with OpenBao Transit; optional, without Spring (since 1.1.0) |
 | `openfle-spring-boot-starter` | Auto-configuration for Spring Boot |
 
 ## Requirements
