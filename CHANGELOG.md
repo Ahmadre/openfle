@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- A documentation site at https://ahmadre.github.io/openfle/, built from the pages in this
+  repository.
+
 ## [1.0.0] - 2026-12-13
 
 First stable release. Value format 1 and the documents in `openfle_keys` are frozen.
