@@ -1,0 +1,384 @@
+/*
+ * Copyright (c) 2026 - Rebar Ahmad
+ * SPDX-License-Identifier: MIT
+ */
+package com.ahmadre.openfle.mongodb;
+
+import static com.mongodb.client.model.Filters.and;
+import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.exists;
+import static com.mongodb.client.model.Filters.or;
+
+import com.ahmadre.openfle.core.FieldEncryptionException;
+import com.ahmadre.openfle.core.FieldEncryptor;
+import com.ahmadre.openfle.core.LegacyValueReader;
+import com.ahmadre.openfle.core.format.Envelope;
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.MongoCursor;
+import com.mongodb.client.model.Projections;
+import com.mongodb.client.model.Sorts;
+import com.mongodb.client.model.Updates;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.bson.BsonArray;
+import org.bson.BsonBinary;
+import org.bson.BsonBinarySubType;
+import org.bson.BsonDocument;
+import org.bson.BsonValue;
+import org.bson.conversions.Bson;
+import org.bson.types.Binary;
+import org.springframework.data.mongodb.MongoDatabaseFactory;
+
+/**
+ * Brings stored values into their target state: plaintext encrypted, legacy values converted to format 1, values
+ * of a data key that is no longer active encrypted again with the active key.
+ *
+ * <p>Works on raw documents, one cursor per collection sorted by {@code _id} and read in batches, with only the
+ * top-level fields that hold encrypted fields. Each change is written with {@code $set} of the top-level field and
+ * a filter on {@code _id} and the value read before; if someone wrote in between, the filter does not match and the
+ * value counts as skipped. A run touches only values not yet in their target state, so it can be repeated at any
+ * time and by several instances at once. It never changes a value it could not read. The log line holds only field
+ * names and counts.
+ */
+public final class FieldMigrator {
+
+    private static final Log LOG = LogFactory.getLog(FieldMigrator.class);
+    private static final int ENCRYPTED = 0;
+    private static final int CONVERTED = 1;
+    private static final int REENCRYPTED = 2;
+    private static final int SKIPPED = 3;
+    private static final int FAILED = 4;
+
+    private final MongoDatabaseFactory databaseFactory;
+    private final Map<String, Map<String, List<EncryptedFieldLocation>>> byCollectionAndTop;
+    private final List<String> fieldNames;
+    private final FieldEncryptor encryptor;
+    private final List<LegacyValueReader> legacyReaders;
+    private final int batchSize;
+    private volatile BiConsumer<String, BsonValue> beforeWrite = (collection, id) -> {
+    };
+
+    /**
+     * @param databaseFactory the database
+     * @param locations the encrypted fields, from {@link EncryptedFieldScanner}
+     * @param encryptor the field encryptor
+     * @param legacyReaders readers for values encrypted before OpenFLE
+     * @param batchSize documents per batch read
+     */
+    public FieldMigrator(MongoDatabaseFactory databaseFactory, List<EncryptedFieldLocation> locations,
+            FieldEncryptor encryptor, List<LegacyValueReader> legacyReaders, int batchSize) {
+        this.databaseFactory = Objects.requireNonNull(databaseFactory, "databaseFactory");
+        this.encryptor = Objects.requireNonNull(encryptor, "encryptor");
+        this.legacyReaders = List.copyOf(legacyReaders);
+        if (batchSize < 1) {
+            throw new IllegalArgumentException("batchSize must be at least 1");
+        }
+        this.batchSize = batchSize;
+        Map<String, Map<String, List<EncryptedFieldLocation>>> grouped = new TreeMap<>();
+        for (EncryptedFieldLocation location : locations) {
+            grouped.computeIfAbsent(location.collection(), c -> new TreeMap<>())
+                    .computeIfAbsent(top(location), t -> new ArrayList<>())
+                    .add(location);
+        }
+        this.byCollectionAndTop = grouped;
+        this.fieldNames = locations.stream().map(l -> l.context().name()).distinct().sorted().toList();
+    }
+
+    /** Test hook, called before each write with collection and document id. */
+    void beforeWrite(BiConsumer<String, BsonValue> hook) {
+        this.beforeWrite = Objects.requireNonNull(hook, "hook");
+    }
+
+    /** @return what this run did */
+    public MigrationReport run() {
+        Map<String, long[]> counts = new TreeMap<>();
+        fieldNames.forEach(name -> counts.put(name, new long[5]));
+        byCollectionAndTop.forEach((collection, byTop) -> migrate(collection, byTop, counts));
+        var report = new MigrationReport(counts.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
+                e -> new MigrationReport.Counts(e.getValue()[ENCRYPTED], e.getValue()[CONVERTED],
+                        e.getValue()[REENCRYPTED], e.getValue()[SKIPPED], e.getValue()[FAILED]))));
+        LOG.info("OpenFLE migration: " + report);
+        return report;
+    }
+
+    /** @return how many plaintext values the encrypted fields still hold */
+    public long countPlaintext() {
+        long[] count = {0};
+        visitLeaves((location, value) -> {
+            if (plaintext(value, location) != null && legacyReaderFor(value, location) == null) {
+                count[0]++;
+            }
+        });
+        return count[0];
+    }
+
+    /**
+     * @param dataKeyId a data key
+     * @return how many values in format 1 carry this key
+     */
+    public long countValuesUsingKey(UUID dataKeyId) {
+        Objects.requireNonNull(dataKeyId, "dataKeyId");
+        long[] count = {0};
+        visitLeaves((location, value) -> {
+            if (isFormat1(value)) {
+                try {
+                    if (encryptor.keyIdOf(value.asBinary().getData()).equals(dataKeyId)) {
+                        count[0]++;
+                    }
+                } catch (FieldEncryptionException e) {
+                    // a malformed value carries no key
+                }
+            }
+        });
+        return count[0];
+    }
+
+    private void migrate(String collectionName, Map<String, List<EncryptedFieldLocation>> byTop,
+            Map<String, long[]> counts) {
+        MongoCollection<BsonDocument> collection = collection(collectionName);
+        try (MongoCursor<BsonDocument> cursor = documents(collection, byTop)) {
+            while (cursor.hasNext()) {
+                BsonDocument document = cursor.next();
+                BsonValue id = document.get("_id");
+                byTop.forEach((top, locations) -> {
+                    BsonValue original = document.get(top);
+                    if (original == null) {
+                        return;
+                    }
+                    Map<String, long[]> tally = new LinkedHashMap<>();
+                    BsonValue updated = original;
+                    for (EncryptedFieldLocation location : locations) {
+                        updated = transform(updated, rest(location), 0, location, tally);
+                    }
+                    if (updated != original) {
+                        beforeWrite.accept(collectionName, id);
+                        boolean written = collection.updateOne(and(eq("_id", id), eq(top, original)),
+                                Updates.set(top, updated)).getMatchedCount() == 1;
+                        if (!written) {
+                            tally.values().forEach(t -> {
+                                t[SKIPPED] += t[ENCRYPTED] + t[CONVERTED] + t[REENCRYPTED];
+                                t[ENCRYPTED] = 0;
+                                t[CONVERTED] = 0;
+                                t[REENCRYPTED] = 0;
+                            });
+                        }
+                    }
+                    tally.forEach((name, t) -> {
+                        long[] total = counts.get(name);
+                        for (int i = 0; i < total.length; i++) {
+                            total[i] += t[i];
+                        }
+                    });
+                });
+            }
+        }
+    }
+
+    private BsonValue transform(BsonValue value, String[] segments, int index, EncryptedFieldLocation location,
+            Map<String, long[]> tally) {
+        if (value == null || value.isNull()) {
+            return value;
+        }
+        if (index == segments.length) {
+            return leaf(value, location, tally);
+        }
+        if (value.isArray()) {
+            List<BsonValue> elements = new ArrayList<>();
+            boolean changed = false;
+            for (BsonValue element : value.asArray()) {
+                BsonValue next = transform(element, segments, index, location, tally);
+                changed |= next != element;
+                elements.add(next);
+            }
+            return changed ? new BsonArray(elements) : value;
+        }
+        if (!value.isDocument()) {
+            return value;
+        }
+        BsonDocument document = value.asDocument();
+        BsonDocument copy = null;
+        for (Map.Entry<String, BsonValue> entry : document.entrySet()) {
+            boolean selected = segments[index].equals(EncryptedFieldLocation.MAP_KEYS)
+                    || segments[index].equals(entry.getKey());
+            if (!selected) {
+                continue;
+            }
+            BsonValue next = transform(entry.getValue(), segments, index + 1, location, tally);
+            if (next != entry.getValue()) {
+                if (copy == null) {
+                    copy = shallowCopy(document);
+                }
+                copy.put(entry.getKey(), next);
+            }
+        }
+        return copy == null ? value : copy;
+    }
+
+    private BsonValue leaf(BsonValue value, EncryptedFieldLocation location, Map<String, long[]> tally) {
+        long[] t = tally.computeIfAbsent(location.context().name(), name -> new long[5]);
+        if (isFormat1(value)) {
+            byte[] stored = value.asBinary().getData();
+            try {
+                if (encryptor.isCurrent(stored, location.context())) {
+                    return value;
+                }
+                byte[] fresh = location.javaType() == String.class
+                        ? encryptor.encrypt(encryptor.decryptString(stored, location.context()), location.context())
+                        : encryptor.encrypt(encryptor.decryptBytes(stored, location.context()), location.context());
+                t[REENCRYPTED]++;
+                return new BsonBinary(Envelope.BSON_SUBTYPE, fresh);
+            } catch (FieldEncryptionException e) {
+                t[FAILED]++;
+                return value;
+            }
+        }
+        LegacyValueReader reader = legacyReaderFor(value, location);
+        if (reader != null) {
+            try {
+                BsonValue converted = encrypt(reader.read(javaValue(value), location.context()), location);
+                if (converted != null) {
+                    t[CONVERTED]++;
+                    return converted;
+                }
+            } catch (RuntimeException e) {
+                // counted as failed below, the value stays as it is
+            }
+            t[FAILED]++;
+            return value;
+        }
+        Object plaintext = plaintext(value, location);
+        if (plaintext != null) {
+            t[ENCRYPTED]++;
+            return encrypt(plaintext, location);
+        }
+        t[FAILED]++;
+        return value;
+    }
+
+    private BsonValue encrypt(Object plaintext, EncryptedFieldLocation location) {
+        if (location.javaType() == String.class && plaintext instanceof String text) {
+            return new BsonBinary(Envelope.BSON_SUBTYPE, encryptor.encrypt(text, location.context()));
+        }
+        if (location.javaType() == byte[].class && plaintext instanceof byte[] bytes) {
+            return new BsonBinary(Envelope.BSON_SUBTYPE, encryptor.encrypt(bytes, location.context()));
+        }
+        return null;
+    }
+
+    private static Object plaintext(BsonValue value, EncryptedFieldLocation location) {
+        if (location.javaType() == String.class && value.isString()) {
+            return value.asString().getValue();
+        }
+        if (location.javaType() == byte[].class && value.isBinary()
+                && value.asBinary().getType() == BsonBinarySubType.BINARY.getValue()) {
+            return value.asBinary().getData();
+        }
+        return null;
+    }
+
+    private LegacyValueReader legacyReaderFor(BsonValue value, EncryptedFieldLocation location) {
+        Object javaValue = javaValue(value);
+        if (javaValue == null) {
+            return null;
+        }
+        for (LegacyValueReader reader : legacyReaders) {
+            if (reader.supports(javaValue, location.context())) {
+                return reader;
+            }
+        }
+        return null;
+    }
+
+    /** The value as the converter sees it when Spring Data reads the document. */
+    private static Object javaValue(BsonValue value) {
+        if (value.isString()) {
+            return value.asString().getValue();
+        }
+        if (value.isBinary()) {
+            return new Binary(value.asBinary().getType(), value.asBinary().getData());
+        }
+        return null;
+    }
+
+    private static boolean isFormat1(BsonValue value) {
+        return value.isBinary() && value.asBinary().getType() == Envelope.BSON_SUBTYPE;
+    }
+
+    private void visitLeaves(BiConsumer<EncryptedFieldLocation, BsonValue> visitor) {
+        byCollectionAndTop.forEach((collectionName, byTop) -> {
+            try (MongoCursor<BsonDocument> cursor = documents(collection(collectionName), byTop)) {
+                while (cursor.hasNext()) {
+                    BsonDocument document = cursor.next();
+                    byTop.forEach((top, locations) -> {
+                        BsonValue value = document.get(top);
+                        if (value != null) {
+                            for (EncryptedFieldLocation location : locations) {
+                                visit(value, rest(location), 0, leaf -> visitor.accept(location, leaf));
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private static void visit(BsonValue value, String[] segments, int index, Consumer<BsonValue> visitor) {
+        if (value == null || value.isNull()) {
+            return;
+        }
+        if (index == segments.length) {
+            visitor.accept(value);
+        } else if (value.isArray()) {
+            value.asArray().forEach(element -> visit(element, segments, index, visitor));
+        } else if (value.isDocument()) {
+            value.asDocument().forEach((key, child) -> {
+                if (segments[index].equals(EncryptedFieldLocation.MAP_KEYS) || segments[index].equals(key)) {
+                    visit(child, segments, index + 1, visitor);
+                }
+            });
+        }
+    }
+
+    private MongoCursor<BsonDocument> documents(MongoCollection<BsonDocument> collection,
+            Map<String, List<EncryptedFieldLocation>> byTop) {
+        List<Bson> present = byTop.keySet().stream().map(top -> exists(top)).toList();
+        Bson filter = present.size() == 1 ? present.get(0) : or(present);
+        return collection.find(filter)
+                .projection(Projections.include(List.copyOf(byTop.keySet())))
+                .sort(Sorts.ascending("_id"))
+                .batchSize(batchSize)
+                .cursor();
+    }
+
+    private MongoCollection<BsonDocument> collection(String name) {
+        return databaseFactory.getMongoDatabase().getCollection(name, BsonDocument.class);
+    }
+
+    private static BsonDocument shallowCopy(BsonDocument document) {
+        var copy = new BsonDocument();
+        document.forEach(copy::put);
+        return copy;
+    }
+
+    private static String top(EncryptedFieldLocation location) {
+        int dot = location.path().indexOf('.');
+        return dot < 0 ? location.path() : location.path().substring(0, dot);
+    }
+
+    private static String[] rest(EncryptedFieldLocation location) {
+        String[] segments = location.path().split("\\.");
+        String[] rest = new String[segments.length - 1];
+        System.arraycopy(segments, 1, rest, 0, rest.length);
+        return rest;
+    }
+}

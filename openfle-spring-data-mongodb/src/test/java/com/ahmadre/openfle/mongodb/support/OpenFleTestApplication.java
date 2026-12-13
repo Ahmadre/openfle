@@ -37,12 +37,22 @@ public class OpenFleTestApplication {
         return new MongoDataKeyStore(databaseFactory, "openfle_keys");
     }
 
-    @Bean
-    FieldEncryptor fieldEncryptor(MongoDataKeyStore store) {
+    /** The master key of the tests, id {@code test}. */
+    public static byte[] masterKey() {
         byte[] master = new byte[32];
         Arrays.fill(master, (byte) 0x3c);
-        return new FieldEncryptor(new DataKeys(store, new LocalKeyEncryptor(Map.of("test", master), "test"),
-                Duration.ofMinutes(5), Clock.systemUTC()));
+        return master;
+    }
+
+    @Bean
+    DataKeys dataKeys(MongoDataKeyStore store) {
+        return new DataKeys(store, new LocalKeyEncryptor(Map.of("test", masterKey()), "test"), Duration.ofMinutes(5),
+                Clock.systemUTC());
+    }
+
+    @Bean
+    FieldEncryptor fieldEncryptor(DataKeys dataKeys) {
+        return new FieldEncryptor(dataKeys);
     }
 
     /** Stands in for an application's old encryption: "legacy:" followed by the reversed plaintext. */
