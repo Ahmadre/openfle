@@ -15,10 +15,8 @@ import com.mongodb.client.model.ReplaceOneModel;
 import com.mongodb.client.model.UpdateManyModel;
 import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.UpdateOptions;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -32,6 +30,9 @@ import org.bson.BsonDocumentWrapper;
 import org.bson.BsonValue;
 import org.bson.codecs.configuration.CodecRegistry;
 import org.bson.conversions.Bson;
+import org.springframework.cglib.core.NamingPolicy;
+import org.springframework.cglib.proxy.Enhancer;
+import org.springframework.cglib.proxy.InvocationHandler;
 
 /**
  * Refuses writes that would store something other than an OpenFLE value at the path of an encrypted field, before
@@ -380,7 +381,23 @@ public final class EncryptedFieldWriteGuard {
     }
 
     // The driver proxies: the client and the database hand out guarded databases and collections, a guarded
-    // collection checks each write before it passes it on.
+    // collection checks each write before it passes it on. They are CGLIB classes, not java.lang.reflect.Proxy:
+    // Spring Data takes a JDK proxy for its own session proxy and would then leave out the session of a transaction.
+
+    /** Marks the objects handed out by the guard; package-private, so that the generated classes can see it. */
+    interface Guarded {
+    }
+
+    /** Names the generated classes after this class, so that they live in its package and can be defined there. */
+    private static final NamingPolicy NAMING = (prefix, source, key, names) -> {
+        String base = EncryptedFieldWriteGuard.class.getName() + "$$" + prefix.substring(prefix.lastIndexOf('.') + 1)
+                + "$$Guarded";
+        String name = base;
+        for (int i = 1; names.evaluate(name); i++) {
+            name = base + i;
+        }
+        return name;
+    };
 
     @FunctionalInterface
     private interface Check {
@@ -388,19 +405,25 @@ public final class EncryptedFieldWriteGuard {
     }
 
     private <T> T proxy(Class<T> type, T target, Check check) {
-        InvocationHandler handler = (proxy, method, args) -> {
+        Enhancer enhancer = new Enhancer();
+        enhancer.setInterfaces(new Class<?>[] {type, Guarded.class});
+        enhancer.setClassLoader(EncryptedFieldWriteGuard.class.getClassLoader());
+        enhancer.setContextClass(EncryptedFieldWriteGuard.class);
+        enhancer.setNamingPolicy(NAMING);
+        enhancer.setUseFactory(false);
+        enhancer.setCallback((InvocationHandler) (proxy, method, args) -> {
             check.before(method, args);
             try {
                 return guarded(method.invoke(target, args));
             } catch (InvocationTargetException e) {
                 throw e.getCause();
             }
-        };
-        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
+        });
+        return type.cast(enhancer.create());
     }
 
     private Object guarded(Object result) {
-        if (result == null || Proxy.isProxyClass(result.getClass())) {
+        if (result == null || result instanceof Guarded) {
             return result;
         }
         if (result instanceof MongoCollection<?> collection) {
@@ -416,7 +439,7 @@ public final class EncryptedFieldWriteGuard {
         String name = collection.getNamespace().getCollectionName();
         CodecRegistry registry = collection.getCodecRegistry();
         return proxy(MongoCollection.class, collection, (method, args) -> {
-            if (args == null || targets(name).isEmpty()) {
+            if (args == null || args.length == 0 || targets(name).isEmpty()) {
                 return;
             }
             int first = args[0] instanceof ClientSession ? 1 : 0;
