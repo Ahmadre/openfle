@@ -67,12 +67,12 @@ public final class EncryptedFieldConverter implements MongoValueConverter<Object
         if (javaType == byte[].class && value instanceof byte[] bytes) {
             return new Binary(Envelope.BSON_SUBTYPE, encryptor.encrypt(bytes, context));
         }
-        if (operator != null && (value instanceof Number || value instanceof Boolean)) {
-            // operands of $unset and similar operators in updates; $inc on the binary value fails in MongoDB
+        if (operator != null && isUnsetOperand(value)) {
             return value;
         }
         throw new IllegalArgumentException("Field " + context.name() + " of type " + javaType.getSimpleName()
-                + " cannot store a value of type " + value.getClass().getTypeName());
+                + " cannot store a value of type " + (value == null ? "null" : value.getClass().getTypeName())
+                + "; it would be stored unencrypted");
     }
 
     @Override
@@ -96,6 +96,15 @@ public final class EncryptedFieldConverter implements MongoValueConverter<Object
             throw new PlaintextRejectedException(context.name());
         }
         return plaintext;
+    }
+
+    /**
+     * In an update Spring Data names the path but not the operator, so {@code $unset} cannot be told from
+     * {@code $set}. Only the operand {@code Update.unset} sends ({@code 1}) and the {@code true} common in
+     * hand-written updates pass; any other number or boolean would be stored in the clear by {@code $set}.
+     */
+    private static boolean isUnsetOperand(Object value) {
+        return Integer.valueOf(1).equals(value) || Boolean.TRUE.equals(value);
     }
 
     private Object plaintext(Object value) {

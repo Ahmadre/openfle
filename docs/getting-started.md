@@ -117,7 +117,8 @@ plaintext. A `$jsonSchema` rule that requires `bsonType: "string"` for such a fi
 |---|---|
 | Save an entity | the field is encrypted |
 | `Update.set` or `setOnInsert` with a `String` or `byte[]` | the value is encrypted |
-| `Update.unset` | works; the number Spring Data passes goes through unchanged |
+| `Update.unset` | works; the `1` Spring Data passes goes through unchanged |
+| `Update.set` or `setOnInsert` with any other number or a boolean | `IllegalArgumentException`, nothing is sent |
 | Query with `$exists` or `$type` | works, the operand goes through unchanged |
 | Query on `null` | works, Spring Data calls no converter for it |
 | Any other query on the field | `EncryptedFieldNotQueryableException` naming field and operator |

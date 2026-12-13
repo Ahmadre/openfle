@@ -47,14 +47,26 @@ class EncryptedFieldConverterTest {
     }
 
     @Test
-    void write_inUpdateContext_passesNumbersAndBooleansThrough() {
+    void write_inUpdateContext_passesOnlyTheOperandsOfUnsetThrough() {
         var converter = converter(String.class);
-        var update = context(operator("$unset", true));
+        var update = context(operator("write", true));
 
         assertThat(converter.write(1, update)).isEqualTo(1);
-        assertThat(converter.write(1L, update)).isEqualTo(1L);
         assertThat(converter.write(true, update)).isEqualTo(true);
         assertThat(converter.write("text", update)).isInstanceOf(Binary.class);
+    }
+
+    @Test
+    void write_inUpdateContext_ofAnyOtherNumberOrBoolean_throws_insteadOfStoringItInTheClear() {
+        var converter = converter(String.class);
+        var update = context(operator("write", true));
+
+        for (Object value : new Object[] {1234, 1L, 0, -1, 1.0, false}) {
+            assertThatThrownBy(() -> converter.write(value, update))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("account.secret")
+                    .hasMessageNotContaining("1234");
+        }
     }
 
     @Test
