@@ -125,6 +125,36 @@ class OpenFlePropertiesTest {
         assertThat(properties.getMasterKeys().get(0).toString()).contains("k1").doesNotContain(K1);
     }
 
+    @Test
+    void bind_theOpenBaoExamplesOfTheDocs() throws java.io.IOException {
+        OpenFleProperties plain = bind(example("openbao.properties"));
+        OpenFleProperties move = bind(example("openbao-move.properties"));
+
+        for (OpenFleProperties properties : java.util.List.of(plain, move)) {
+            assertThat(properties.getOpenbao().getAddress()).isEqualTo("https://openbao.internal:8200");
+            assertThat(properties.getOpenbao().getKey()).isEqualTo("my-app");
+            assertThat(properties.getOpenbao().getMount()).isEqualTo("transit");
+            assertThat(properties.getOpenbao().getTimeout()).isEqualTo(Duration.ofSeconds(5));
+            assertThat(properties.getOpenbao().getAuth().getMethod()).isEqualTo(OpenFleProperties.AuthMethod.KUBERNETES);
+            assertThat(properties.getOpenbao().getAuth().getRole()).isEqualTo("my-app");
+            assertThat(properties.getOpenbao().getAuth().getJwtFile())
+                    .isEqualTo(java.nio.file.Path.of("/var/run/secrets/kubernetes.io/serviceaccount/token"));
+        }
+        assertThat(plain.getOpenbao().getCaCert()).isEqualTo(java.nio.file.Path.of("/etc/openbao/ca.pem"));
+        assertThat(move.getMasterKeys()).extracting(OpenFleProperties.MasterKey::getId).containsExactly("2026-12");
+        assertThat(move.toString()).doesNotContain("OPENFLE_MASTER_KEY");
+    }
+
+    private static Map<String, String> example(String name) throws java.io.IOException {
+        var properties = new java.util.Properties();
+        try (var in = OpenFlePropertiesTest.class.getResourceAsStream("/examples/" + name)) {
+            properties.load(in);
+        }
+        var values = new java.util.HashMap<String, String>();
+        properties.stringPropertyNames().forEach(key -> values.put(key, properties.getProperty(key)));
+        return values;
+    }
+
     private static OpenFleProperties bind(Map<String, String> values) {
         return new Binder(new MapConfigurationPropertySource(values))
                 .bindOrCreate("openfle", OpenFleProperties.class);

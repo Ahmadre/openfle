@@ -15,7 +15,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
-MODULES = ["openfle-core", "openfle-spring-data-mongodb", "openfle-spring-boot-starter"]
+MODULES = ["openfle-core", "openfle-spring-data-mongodb", "openfle-openbao", "openfle-spring-boot-starter"]
 
 
 def main(repository, version):
