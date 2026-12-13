@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-13
+
+First stable release. Value format 1 and the documents in `openfle_keys` are frozen.
+
 ### Added
 
 - `openfle-core`: XAES-256-GCM, value format 1 with test vectors, master and data keys with a key
@@ -18,3 +22,6 @@ All notable changes to this project are documented in this file. The format foll
 - Documentation and a sample application.
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
+
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/Ahmadre/openfle/releases/tag/v1.0.0

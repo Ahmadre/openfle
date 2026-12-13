@@ -10,7 +10,7 @@ needs (for example write access to the database), and a way to reproduce it if y
 
 ## Supported versions
 
-Until 1.0.0 is released, only the latest release candidate gets fixes.
+Fixes go into the latest 1.0.x release.
 
 ## Scope
 

@@ -26,8 +26,8 @@ Community included, and needs no native library.
   </picture>
 </p>
 
-**Status:** release candidate `1.0.0-rc.1` on Maven Central. The API and value format 1 can
-still change until 1.0.0.
+**Status:** `1.0.0` on Maven Central. Value format 1 and the key documents in `openfle_keys` are
+frozen: later versions keep reading them.
 
 ## Known limits
 
@@ -59,7 +59,7 @@ not.
 Add the starter. It needs Spring Boot 4 and `spring-boot-starter-data-mongodb`:
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.0.0-rc.1")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.0.0")
 ```
 
 or with Maven:
@@ -68,7 +68,7 @@ or with Maven:
 <dependency>
     <groupId>com.ahmadre.openfle</groupId>
     <artifactId>openfle-spring-boot-starter</artifactId>
-    <version>1.0.0-rc.1</version>
+    <version>1.0.0</version>
 </dependency>
 ```
 
