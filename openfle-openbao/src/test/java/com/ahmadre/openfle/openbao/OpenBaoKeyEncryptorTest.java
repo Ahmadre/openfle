@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ahmadre.openfle.core.AuthenticationFailedException;
+import com.ahmadre.openfle.core.FieldEncryptionException;
 import com.ahmadre.openfle.core.key.DataKeys;
 import com.ahmadre.openfle.core.key.InMemoryDataKeyStore;
 import com.ahmadre.openfle.core.key.UnknownMasterKeyException;
@@ -182,6 +183,29 @@ class OpenBaoKeyEncryptorTest {
         assertThat(new DataKeys(store, encryptor, Duration.ofMinutes(5), clock).byId(id)).isNotNull();
         assertThat(encryptor.isCurrent("openbao:transit/elsewhere", v1)).isTrue();
         assertThat(encryptor.isCurrent(encryptor.activeId(), "no version".getBytes(StandardCharsets.UTF_8)))
+                .isTrue();
+    }
+
+    @Test
+    void isCurrent_withAKeyOfAType_otherThanThe256BitAeadTypes_fails_namingTypeAndAllowedTypes() {
+        String weak = DevOpenBao.newKey("aes128-gcm96");
+        var encryptor = encryptor(weak, OpenBaoAuth.token(DevOpenBao.file(dir,
+                DevOpenBao.tokenWithPolicy(DevOpenBao.transitPolicy(weak)))));
+
+        assertThatThrownBy(() -> encryptor.isCurrent(encryptor.activeId(), "vault:v1:AAAA".getBytes(
+                StandardCharsets.UTF_8)))
+                .isInstanceOf(FieldEncryptionException.class)
+                .hasMessageContaining("aes128-gcm96")
+                .hasMessageContaining("aes256-gcm96, chacha20-poly1305, xchacha20-poly1305");
+    }
+
+    @Test
+    void isCurrent_withAChaCha20Key_isAccepted() {
+        String chacha = DevOpenBao.newKey("chacha20-poly1305");
+        var encryptor = encryptor(chacha, OpenBaoAuth.token(DevOpenBao.file(dir,
+                DevOpenBao.tokenWithPolicy(DevOpenBao.transitPolicy(chacha)))));
+
+        assertThat(encryptor.isCurrent(encryptor.activeId(), "vault:v1:AAAA".getBytes(StandardCharsets.UTF_8)))
                 .isTrue();
     }
 

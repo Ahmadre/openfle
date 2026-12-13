@@ -57,8 +57,18 @@ public final class DevOpenBao {
      * @return the key name
      */
     public static String newKey() {
+        return newKey("aes256-gcm96");
+    }
+
+    /**
+     * Creates a Transit key of the given type with a random name.
+     *
+     * @param type the Transit key type
+     * @return the key name
+     */
+    public static String newKey(String type) {
         String name = "k" + UUID.randomUUID().toString().replace("-", "");
-        root("POST", "transit/keys/" + name, "{\"type\":\"aes256-gcm96\"}");
+        root("POST", "transit/keys/" + name, "{\"type\":\"" + type + "\"}");
         return name;
     }
 

@@ -21,7 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Finds, creates, rotates and re-wraps data keys and keeps unwrapped ones in memory for a while.
  *
- * <p>Unwrapped keys and the active key of each scope are cached for {@code cacheTtl}. After a rotation on another
+ * <p>Unwrapped keys and the active key of each scope are cached for {@code cacheTtl} and dropped from the cache
+ * the next time the store is asked after that. After a rotation on another
  * instance this instance keeps writing with the old key for at most that long; the old key stays readable.
  * Thread-safe.
  */
@@ -73,6 +74,7 @@ public final class DataKeys {
         if (cached != null && cached.validAt(now)) {
             return byId(cached.value());
         }
+        evictExpired(now);
         StoredDataKey key = store.findActive(scope).orElseGet(() -> create(scope));
         activeByScope.put(scope, new Expiring<>(key.id(), now.plus(cacheTtl)));
         return resolve(key, now);
@@ -92,6 +94,7 @@ public final class DataKeys {
         if (cached != null && cached.validAt(now)) {
             return cached.value();
         }
+        evictExpired(now);
         StoredDataKey key = store.findById(id).orElseThrow(() -> new UnknownDataKeyException(id));
         return resolve(key, now);
     }
@@ -205,6 +208,20 @@ public final class DataKeys {
         } finally {
             Arrays.fill(raw, (byte) 0);
         }
+    }
+
+    /**
+     * Drops every cache entry whose time is up, so that an unwrapped key does not stay referenced after
+     * {@code cacheTtl}. Called whenever the store is asked, which is at most once per key and {@code cacheTtl}.
+     */
+    private void evictExpired(Instant now) {
+        byId.values().removeIf(entry -> !entry.validAt(now));
+        activeByScope.values().removeIf(entry -> !entry.validAt(now));
+    }
+
+    /** @return how many entries the caches hold, for tests */
+    int cachedEntries() {
+        return byId.size() + activeByScope.size();
     }
 
     private record Expiring<T>(T value, Instant expiresAt) {

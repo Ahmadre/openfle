@@ -137,6 +137,31 @@ class DataKeysTest {
     }
 
     @Test
+    void cache_dropsEveryExpiredEntry_theNextTimeTheStoreIsAsked() {
+        keys.active("default");
+        keys.active("other");
+        assertThat(keys.cachedEntries()).isEqualTo(4);
+
+        clock.advance(TTL.plusSeconds(1));
+        keys.active("default");
+
+        assertThat(keys.cachedEntries()).isEqualTo(2);
+    }
+
+    @Test
+    void cache_dropsEveryExpiredEntry_alsoWhenAKeyIsLookedUpById() {
+        UUID first = keys.active("default").id();
+        UUID second = keysWith("old").active("other").id();
+        keys.byId(first);
+        assertThat(keys.cachedEntries()).isEqualTo(2);
+
+        clock.advance(TTL.plusSeconds(1));
+        keys.byId(second);
+
+        assertThat(keys.cachedEntries()).isEqualTo(1);
+    }
+
+    @Test
     void rewrapAll_afterMasterKeyChange_movesEveryKey_andSecondRunDoesNothing() {
         var id = keysWith("old").active("default").id();
         var rotated = keysWith(Map.of("old", OLD, "new", NEW), "new");
