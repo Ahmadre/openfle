@@ -29,6 +29,9 @@ unchanged.
 - The migration encrypts plaintext only with `openfle.plaintext-read=accept`. With `reject`, the
   default, it leaves plaintext as it is, counts it as failed and logs the field names. The
   `FieldMigrator` constructor without a `PlaintextRead` argument means `REJECT`.
+- In an update, an encrypted field takes only `1` and `true` besides a `String` or `byte[]`, the
+  operands `Update.unset` and hand-written `$unset` send. Any other number or boolean throws
+  `IllegalArgumentException` before anything is sent.
 
 ## [1.0.0] - 2026-12-13
 

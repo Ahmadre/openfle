@@ -140,6 +140,23 @@ class EncryptedFieldIntegrationTest extends MongoIntegrationTest {
     }
 
     @Test
+    void updateSet_ofANumberOrBoolean_throws_andLeavesTheDocumentAsItWas() {
+        template.save(new Account("u3", "old"));
+        Object before = rawAccount("u3").get("secret");
+
+        for (Object value : new Object[] {1234, 1234L, 0, 2.5, false}) {
+            Throwable error = catchThrowable(() -> template.updateFirst(query(where("_id").is("u3")),
+                    new Update().set("secret", value), Account.class));
+            assertThat(error).as("set(secret, %s)", value).isNotNull();
+            assertThat(rawAccount("u3").get("secret")).isEqualTo(before);
+        }
+        Throwable onInsert = catchThrowable(() -> template.upsert(query(where("_id").is("u4")),
+                new Update().setOnInsert("secret", 99), Account.class));
+        assertThat(onInsert).isNotNull();
+        assertThat(rawAccount("u4")).isNull();
+    }
+
+    @Test
     void query_byValue_throwsNotQueryable_namingFieldAndOperator() {
         template.save(new Account("q1", "x"));
 
