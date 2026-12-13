@@ -10,6 +10,8 @@ dependencies {
     api("org.springframework.data:spring-data-mongodb")
     api("org.mongodb:mongodb-driver-sync")
 
+    testImplementation("org.springframework.boot:spring-boot-starter-data-mongodb")
+    testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation(platform(libs.testcontainers.bom))
     testImplementation("org.testcontainers:testcontainers-mongodb")
 }

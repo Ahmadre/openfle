@@ -1,0 +1,122 @@
+/*
+ * Copyright (c) 2026 - Rebar Ahmad
+ * SPDX-License-Identifier: MIT
+ */
+package com.ahmadre.openfle.mongodb;
+
+import com.ahmadre.openfle.core.FieldContext;
+import com.ahmadre.openfle.core.FieldEncryptor;
+import com.ahmadre.openfle.core.LegacyValueReader;
+import com.ahmadre.openfle.core.format.Envelope;
+import com.ahmadre.openfle.core.format.MalformedEnvelopeException;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import org.bson.BsonBinarySubType;
+import org.bson.types.Binary;
+import org.springframework.data.mongodb.core.convert.MongoConversionContext;
+import org.springframework.data.mongodb.core.convert.MongoConversionContext.OperatorContext;
+import org.springframework.data.mongodb.core.convert.MongoValueConverter;
+
+/**
+ * Encrypts one annotated property on the way to MongoDB and decrypts it on the way back. Created by
+ * {@link EncryptedFieldConverterFactory} with everything it needs; there is deliberately no constructor without
+ * arguments, so Spring Data cannot create it on its own.
+ */
+public final class EncryptedFieldConverter implements MongoValueConverter<Object, Object> {
+
+    private static final Set<String> PASS_THROUGH_QUERY_OPERATORS = Set.of("$exists", "$type");
+
+    private final FieldEncryptor encryptor;
+    private final FieldContext context;
+    private final Class<?> javaType;
+    private final PlaintextRead plaintextRead;
+    private final List<LegacyValueReader> legacyReaders;
+
+    EncryptedFieldConverter(FieldEncryptor encryptor, FieldContext context, Class<?> javaType,
+            PlaintextRead plaintextRead, List<LegacyValueReader> legacyReaders) {
+        this.encryptor = Objects.requireNonNull(encryptor, "encryptor");
+        this.context = Objects.requireNonNull(context, "context");
+        this.javaType = Objects.requireNonNull(javaType, "javaType");
+        this.plaintextRead = Objects.requireNonNull(plaintextRead, "plaintextRead");
+        this.legacyReaders = List.copyOf(legacyReaders);
+        if (javaType != String.class && javaType != byte[].class) {
+            throw new IllegalArgumentException(
+                    "Field " + context.name() + " is of type " + javaType.getTypeName()
+                            + "; only String and byte[] can be encrypted");
+        }
+    }
+
+    /** @return the field this converter encrypts */
+    public FieldContext fieldContext() {
+        return context;
+    }
+
+    @Override
+    public Object write(Object value, MongoConversionContext conversionContext) {
+        OperatorContext operator = conversionContext.getOperatorContext();
+        if (operator != null && !operator.isWriteOperation()) {
+            if (PASS_THROUGH_QUERY_OPERATORS.contains(operator.operator())) {
+                return value;
+            }
+            throw new EncryptedFieldNotQueryableException(context.name(), operator.operator());
+        }
+        if (javaType == String.class && value instanceof String text) {
+            return new Binary(Envelope.BSON_SUBTYPE, encryptor.encrypt(text, context));
+        }
+        if (javaType == byte[].class && value instanceof byte[] bytes) {
+            return new Binary(Envelope.BSON_SUBTYPE, encryptor.encrypt(bytes, context));
+        }
+        if (operator != null && (value instanceof Number || value instanceof Boolean)) {
+            // operands of $unset and similar operators in updates; $inc on the binary value fails in MongoDB
+            return value;
+        }
+        throw new IllegalArgumentException("Field " + context.name() + " of type " + javaType.getSimpleName()
+                + " cannot store a value of type " + value.getClass().getTypeName());
+    }
+
+    @Override
+    public Object read(Object value, MongoConversionContext conversionContext) {
+        if (value instanceof Binary binary && binary.getType() == Envelope.BSON_SUBTYPE) {
+            return javaType == String.class
+                    ? encryptor.decryptString(binary.getData(), context)
+                    : encryptor.decryptBytes(binary.getData(), context);
+        }
+        for (LegacyValueReader reader : legacyReaders) {
+            if (reader.supports(value, context)) {
+                return checked(reader.read(value, context));
+            }
+        }
+        Object plaintext = plaintext(value);
+        if (plaintext == null) {
+            throw new MalformedEnvelopeException("Field " + context.name() + " holds a value of type "
+                    + value.getClass().getTypeName() + " that is neither format 1 nor plaintext");
+        }
+        if (plaintextRead == PlaintextRead.REJECT) {
+            throw new PlaintextRejectedException(context.name());
+        }
+        return plaintext;
+    }
+
+    private Object plaintext(Object value) {
+        if (javaType == String.class && value instanceof String text) {
+            return text;
+        }
+        if (javaType == byte[].class && value instanceof byte[] bytes) {
+            return bytes;
+        }
+        if (javaType == byte[].class && value instanceof Binary binary
+                && binary.getType() == BsonBinarySubType.BINARY.getValue()) {
+            return binary.getData();
+        }
+        return null;
+    }
+
+    private Object checked(Object value) {
+        if (!javaType.isInstance(value)) {
+            throw new MalformedEnvelopeException("Legacy reader returned a value of type "
+                    + (value == null ? "null" : value.getClass().getTypeName()) + " for field " + context.name());
+        }
+        return value;
+    }
+}
