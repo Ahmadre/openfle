@@ -23,6 +23,9 @@ unchanged.
 - `CompositeKeyEncryptor` combines several key encryptors, for moving from one to another.
 - `KeyEncryptor.isCurrent`: `rewrapAll` also wraps again the data keys under an older version of
   the active master key, for example after a Transit key rotation.
+- `openfle.revoked-data-keys` and a `DataKeys` constructor with revoked ids: a revoked data key is
+  never used to encrypt, is demoted when the key collection names it as active, and values under it
+  are not read (`RevokedDataKeyException`).
 
 ### Changed
 

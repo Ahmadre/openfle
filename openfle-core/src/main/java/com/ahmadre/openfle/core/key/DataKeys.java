@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -39,6 +40,7 @@ public final class DataKeys {
     private final KeyEncryptor encryptor;
     private final Duration cacheTtl;
     private final Clock clock;
+    private final Set<UUID> revoked;
     private final ConcurrentHashMap<UUID, Expiring<Resolved>> byId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Expiring<UUID>> activeByScope = new ConcurrentHashMap<>();
 
@@ -51,6 +53,23 @@ public final class DataKeys {
      * @param clock the time source
      */
     public DataKeys(DataKeyStore store, KeyEncryptor encryptor, Duration cacheTtl, Clock clock) {
+        this(store, encryptor, cacheTtl, clock, Set.of());
+    }
+
+    /**
+     * Creates the key manager with a list of revoked data keys, which takes precedence over the state in the key
+     * store. A revoked key is never used to encrypt; if the store names it as the active key of a scope, it is
+     * demoted and a new key is made. Values under a revoked key cannot be read
+     * ({@link RevokedDataKeyException}), so revoke a key once the migration has moved its values to another one.
+     *
+     * @param store where wrapped keys live
+     * @param encryptor wraps and unwraps with the master keys
+     * @param cacheTtl how long unwrapped keys and the active key of a scope stay in memory
+     * @param clock the time source
+     * @param revoked the ids of revoked data keys
+     */
+    public DataKeys(DataKeyStore store, KeyEncryptor encryptor, Duration cacheTtl, Clock clock, Set<UUID> revoked) {
+        this.revoked = Set.copyOf(Objects.requireNonNull(revoked, "revoked"));
         this.store = Objects.requireNonNull(store, "store");
         this.encryptor = Objects.requireNonNull(encryptor, "encryptor");
         this.cacheTtl = Objects.requireNonNull(cacheTtl, "cacheTtl");
@@ -75,7 +94,17 @@ public final class DataKeys {
             return byId(cached.value());
         }
         evictExpired(now);
-        StoredDataKey key = store.findActive(scope).orElseGet(() -> create(scope));
+        StoredDataKey key = store.findActive(scope).orElse(null);
+        if (key != null && revoked.contains(key.id())) {
+            store.demote(key.id());
+            key = null;
+        }
+        if (key == null) {
+            key = create(scope);
+        }
+        if (revoked.contains(key.id())) {
+            throw new RevokedDataKeyException(key.id());
+        }
         activeByScope.put(scope, new Expiring<>(key.id(), now.plus(cacheTtl)));
         return resolve(key, now);
     }
@@ -86,9 +115,13 @@ public final class DataKeys {
      * @param id the key id from a value
      * @return the key
      * @throws UnknownDataKeyException if the store has no such key
+     * @throws RevokedDataKeyException if the configuration revokes the key
      */
     public Resolved byId(UUID id) {
         Objects.requireNonNull(id, "id");
+        if (revoked.contains(id)) {
+            throw new RevokedDataKeyException(id);
+        }
         Instant now = clock.instant();
         Expiring<Resolved> cached = byId.get(id);
         if (cached != null && cached.validAt(now)) {

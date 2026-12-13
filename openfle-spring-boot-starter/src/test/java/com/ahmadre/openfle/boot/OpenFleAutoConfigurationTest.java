@@ -16,6 +16,7 @@ import com.ahmadre.openfle.core.key.DataKeys;
 import com.ahmadre.openfle.core.key.InMemoryDataKeyStore;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
+import com.ahmadre.openfle.core.key.RevokedDataKeyException;
 import com.ahmadre.openfle.mongodb.MongoDataKeyStore;
 import com.ahmadre.openfle.mongodb.PlaintextRejectedException;
 import java.io.PrintWriter;
@@ -168,6 +169,22 @@ class OpenFleAutoConfigurationTest {
                     .isEqualTo("written-into-the-database");
             Throwable error = catchThrowable(() -> ctx.getBean(MongoTemplate.class).findById("a1", Account.class));
             assertThat(rootOf(error)).isInstanceOf(PlaintextRejectedException.class);
+        });
+    }
+
+    @Test
+    void revokedDataKeys_areNeverUsedToEncrypt_norRead_evenWhenTheStoreNamesThemActive() {
+        String uri = MongoContainer.freshUri();
+        var app = runner.withUserConfiguration(WithAccount.class).withPropertyValues("spring.mongodb.uri=" + uri,
+                "openfle.master-keys[0].id=k1", "openfle.master-keys[0].value=" + K1);
+        var exposed = new java.util.concurrent.atomic.AtomicReference<java.util.UUID>();
+        app.run(ctx -> exposed.set(ctx.getBean(DataKeys.class).active("default").id()));
+
+        app.withPropertyValues("openfle.revoked-data-keys[0]=" + exposed.get()).run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            DataKeys keys = ctx.getBean(DataKeys.class);
+            assertThat(keys.active("default").id()).isNotEqualTo(exposed.get());
+            assertThat(catchThrowable(() -> keys.byId(exposed.get()))).isInstanceOf(RevokedDataKeyException.class);
         });
     }
 
