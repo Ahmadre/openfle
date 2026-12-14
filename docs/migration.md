@@ -5,12 +5,15 @@ encrypted by some earlier scheme of your own.
 
 ## What the migration does
 
-`FieldMigrator` knows every annotated field and works on the raw documents. One run does three
+`FieldMigrator` knows every annotated field and works on the raw documents. One run does four
 things:
 
 1. encrypts plaintext values,
 2. converts values that a `LegacyValueReader` can read into the OpenFLE format,
-3. encrypts values under a data key that is no longer active again with the active one.
+3. encrypts values under a data key that is no longer active again with the active one,
+4. converts values between random and queryable form, as `openfle_fields` names it for the field
+   ([queryable fields](queryable-encryption.md#the-register-of-field-modes)), and confirms a field
+   that becomes queryable once no value is left in the other form.
 
 For each collection it reads the documents in batches, ordered by `_id`, and only the top-level
 fields that contain encrypted fields. It changes the value in memory, through lists and maps where
@@ -27,7 +30,10 @@ that cannot be read (wrong key, damaged) is left as it is and counted as failed.
 overwrites anything it could not decrypt first.
 
 Every run returns a `MigrationReport` with counts per field (encrypted, converted, re-encrypted,
-skipped, failed) and writes them to the log. The log contains field names and counts only.
+skipped, failed) and writes them to the log. The log contains field names and counts only. A value
+that a unique index refuses after conversion counts as failed; the log names the field and the
+document id, not the value. Values in the wrong form in a field that was already confirmed count as
+`stray`, with a warning: an instance wrote them that does not follow `openfle_fields`.
 
 With the starter the migration runs at every startup (`openfle.migrate-on-startup`, on by
 default). The `FieldMigrator` bean can also be called directly.
@@ -64,6 +70,25 @@ The order matters, because old instances still write plaintext while new ones ro
 
 Before step 1, check your `$jsonSchema` validation: an encrypted field holds `binData`, not a
 string.
+
+## Making a field queryable, and back
+
+A field that already holds values becomes queryable in four steps:
+
+1. Run every instance on OpenFLE 1.2.0 or later. Versions 1.0 and 1.1 keep writing random values
+   and cannot read queryable ones; the library cannot enforce this step. Such an instance shows up
+   by failing with `Unknown algorithm code 2` on reading, and its values count as `stray`.
+2. Roll out `queryable = true`. The first new instance records the change in `openfle_fields`, and
+   all others follow within `openfle.key-cache-ttl`.
+3. After the wait (ten minutes with the defaults) a migration run converts the remaining values and
+   confirms the field; searches are refused until then. The starter schedules this run
+   (`openfle.complete-mode-changes`, on by default).
+4. Create a unique index only after that.
+
+The way back takes three steps: remove `queryable = true` and the searches and roll that out, call
+`FieldModeSwitch.beginSwitchToRandom(field, keyScope)`, and after the wait
+`finishSwitchToRandom(field, keyScope)`, which converts the values back.
+[Queryable fields](queryable-encryption.md#making-an-existing-field-queryable) has the details.
 
 ## Values encrypted by an earlier scheme
 

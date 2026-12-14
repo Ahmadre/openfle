@@ -154,6 +154,29 @@ says about it:
    key, run `KeyRotation.rewrapDataKeys()` and raise `min_decryption_version`. A copy of the old
    key document can then no longer be unwrapped at all.
 
+### Data keys of queryable fields
+
+Fields with `queryable = true` have their own data keys, in the scope of the annotation plus
+`/det` (for example `default/det`). Rotating `default` does not touch them. `rotateDataKey`
+refuses a scope that ends in `/det`, because under a new key every search value changes: while
+values lie under two keys, a search would miss some of them and a unique index would not see
+duplicates.
+
+Replace such a key in two steps instead, with a wait in between (ten minutes with the default
+`openfle.key-cache-ttl`):
+
+1. `KeyRotation.beginQueryableRekey(scope)` creates the new key and returns the earliest time for
+   step 2. From then on, and on every instance within `openfle.key-cache-ttl`, the queryable fields
+   of the scope can be read but not written (`KeyChangeInProgressException`) or searched
+   (`QueryableFieldNotReadyException`).
+2. `KeyRotation.finishQueryableRekey(scope)` moves every value to the new key, confirms the fields
+   and deletes the old key once no value in the database uses it. Called too early, it throws
+   `IllegalStateException` with the time.
+
+[Queryable fields](queryable-encryption.md#replacing-the-data-key-of-queryable-fields) shows the
+timeline and the sample application's two methods for it. Rotating the master key wraps the data
+keys of queryable fields again like all others; their values and search values stay the same.
+
 ## 4. When a key is lost
 
 If a master key is lost, the data keys wrapped under it cannot be unwrapped, and every value they
@@ -186,8 +209,8 @@ after that the data key is in the key cache for `openfle.key-cache-ttl`. OpenFLE
 goes along as `associated_data`, so a wrapped data key opens only for its own id and key scope.
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.1.0")
-implementation("com.ahmadre.openfle:openfle-openbao:1.1.0")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.2.0")
+implementation("com.ahmadre.openfle:openfle-openbao:1.2.0")
 ```
 
 The module itself needs no Spring; `OpenBaoKeyEncryptor` and `OpenBaoClient` can be used on their

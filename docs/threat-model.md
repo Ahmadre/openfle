@@ -48,9 +48,42 @@ only the database sees ciphertext; someone who controls the application sees eve
   that were stored in plaintext. The migration filters each update on the value it read, so the
   server's slow query log or profiler can record that plaintext once more.
 
+## Queryable fields
+
+A field marked `queryable = true` (see [Queryable fields](queryable-encryption.md)) is encrypted so
+that equal values give equal bytes. Someone who can read the database learns more about it than
+about a field with random values:
+
+- Which documents have the same value in the field, also across collections when field name and
+  key scope are the same.
+- The distribution of the values, if there are few distinct ones. With some background knowledge
+  the values can then be told apart.
+- Other people's values, if that person can also make the application store values of their
+  choice in the same field: storing a candidate value and comparing the bytes tells whether
+  someone else has it. This affects every field with a small range of values that users set
+  themselves, such as postcodes, birth dates or a status.
+- Which value is searched for and how often. The search value is part of the query, so it appears
+  in the profiler and in slow query logs.
+
+Unchanged from random encryption: the length of a value stays visible, a value can be copied into
+the same field of another document, and there is no key commitment. Values cannot be read or
+changed without the key.
+
+So make a field queryable only if it has many distinct values that are hard to guess, ideally one
+per document. For a field with unique values the equality tells nothing.
+
+The collection `openfle_fields` names each encrypted field with its phase and the places where it
+is stored, never values or keys. Its entries and the state of the data keys are not
+authenticated. Someone who can write to the database can change them so that searches on a field
+are refused or miss values; reading or changing values is not possible that way.
+
+The construction of algorithm `0x02` ([value format 1](format-1.md#algorithm-0x02)) is built from
+standard parts and has had no external review.
+
 ## Other limits
 
-- Encrypted fields cannot be queried; only `$exists`, `$type` and queries on `null` work.
+- Only fields marked `queryable = true` can be queried, and only for equality. On other encrypted
+  fields only `$exists`, `$type` and queries on `null` work.
 - Only the blocking stack is supported, not `ReactiveMongoTemplate`.
 - Two fields with the same name and key scope are not protected against each other.
 - XAES-256-GCM does not bind a ciphertext to exactly one key ("key commitment"). That does not
@@ -67,6 +100,7 @@ algorithms with 256-bit keys:
 |---|---|
 | Field values | XAES-256-GCM (AES-256 in GCM mode, with a key derived per value) |
 | Key derivation per value | CMAC-AES-256 as in NIST SP 800-108r1 |
+| Nonce of queryable values | HMAC-SHA-256 under a key derived with CMAC-AES-256 |
 | Wrapping data keys | XAES-256-GCM with a 256-bit master key |
 | Randomness | the JDK's `SecureRandom` |
 

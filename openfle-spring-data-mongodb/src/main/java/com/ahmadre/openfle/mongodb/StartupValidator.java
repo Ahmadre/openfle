@@ -62,6 +62,7 @@ public final class StartupValidator {
             return locations;
         }
         locations.forEach(StartupValidator::checkType);
+        checkModes(locations);
         // The key comes before the wiring: without a key the converter cannot be built, and that must not be
         // reported as a wiring problem.
         KeyEncryptor encryptor = keyEncryptor.get();
@@ -80,6 +81,25 @@ public final class StartupValidator {
         if (location.javaType() != String.class && location.javaType() != byte[].class) {
             throw new FieldEncryptionConfigurationException("@EncryptedField on " + where(location) + " of type "
                     + location.javaType().getTypeName() + "; only String and byte[] can be encrypted");
+        }
+    }
+
+    /**
+     * A field name and key scope is one field in the register of field modes, so every place of it in the
+     * application has the same mode.
+     */
+    private static void checkModes(List<EncryptedFieldLocation> locations) {
+        Map<String, EncryptedFieldLocation> first = new TreeMap<>();
+        for (EncryptedFieldLocation location : locations) {
+            String field = location.context().keyScope() + "/" + location.context().name();
+            EncryptedFieldLocation seen = first.putIfAbsent(field, location);
+            if (seen != null && seen.context().queryable() != location.context().queryable()) {
+                EncryptedFieldLocation queryable = seen.context().queryable() ? seen : location;
+                EncryptedFieldLocation random = seen.context().queryable() ? location : seen;
+                throw new FieldEncryptionConfigurationException("Field " + location.context().name() + " (key "
+                        + location.context().keyScope() + ") is queryable on " + where(queryable) + " but not on "
+                        + where(random) + "; give every place of a field the same mode");
+            }
         }
     }
 

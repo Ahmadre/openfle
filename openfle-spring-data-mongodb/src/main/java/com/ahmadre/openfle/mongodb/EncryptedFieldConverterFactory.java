@@ -47,7 +47,7 @@ public final class EncryptedFieldConverterFactory implements PropertyValueConver
         if (annotation == null) {
             return null;
         }
-        var context = new FieldContext(annotation.value(), annotation.key());
+        var context = new FieldContext(annotation.value(), annotation.key(), annotation.queryable());
         return (PropertyValueConverter<DV, SV, P>) (PropertyValueConverter<?, ?, ?>) new EncryptedFieldConverter(
                 encryptor.get(), context, property.getType(), plaintextRead, legacyReaders.get());
     }

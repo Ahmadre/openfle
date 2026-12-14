@@ -5,6 +5,7 @@
 package com.ahmadre.openfle.sample;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ahmadre.openfle.core.key.DataKeyStore;
 import com.ahmadre.openfle.core.key.StoredDataKey;
@@ -36,14 +37,17 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.ScrollPosition;
+import org.springframework.data.domain.Window;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.mongodb.MongoDBContainer;
 
 /**
  * The life of an application against a real MongoDB, one start after the other on the same database: plaintext is
- * migrated, then rejected, the master key changes, a data key is rotated and retired, and the data keys move to
- * OpenBao Transit.
+ * migrated, then rejected, accounts are searched by their encrypted e-mail address, the master key changes, a data key
+ * is rotated and retired, and the data keys move to OpenBao Transit.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class EndToEndTest {
@@ -98,6 +102,42 @@ class EndToEndTest {
 
     @Test
     @Order(3)
+    void queryableField_findsByEmail_refusesADuplicate_andPagesWithAKeyset() {
+        try (var app = start()) {
+            AccountRepository accounts = app.getBean(AccountRepository.class);
+            List<String> emails = new ArrayList<>();
+            for (int i = 0; i < 45; i++) {
+                String email = Account.normalize("User" + i + "@Example.org");
+                accounts.save(new Account("a%02d".formatted(i), email, "free"));
+                emails.add(email);
+            }
+
+            assertThat(accounts.findByEmail(Account.normalize(" USER7@example.org ")).map(Account::id))
+                    .hasValue("a07");
+            assertThatThrownBy(() -> accounts.insert(new Account("x", Account.normalize("user7@example.org"), "pro")))
+                    .isInstanceOf(DuplicateKeyException.class);
+
+            List<String> found = new ArrayList<>();
+            Window<Account> page = accounts.findTop20ByEmailInOrderByIdAsc(emails, ScrollPosition.keyset());
+            while (!page.isEmpty()) {
+                page.forEach(account -> found.add(account.id()));
+                if (!page.hasNext()) {
+                    break;
+                }
+                page = accounts.findTop20ByEmailInOrderByIdAsc(emails, page.positionAt(page.size() - 1));
+            }
+            assertThat(found).hasSize(45).isSorted();
+
+            List<BsonValue> stored = new ArrayList<>();
+            database.getCollection("accounts", BsonDocument.class).find()
+                    .forEach(document -> stored.add(document.get("email")));
+            assertThat(stored).allSatisfy(value -> assertThat(value.asBinary().getData()[3]).isEqualTo((byte) 0x02));
+            assertThat(stored.toString()).doesNotContain("example.org");
+        }
+    }
+
+    @Test
+    @Order(4)
     void rotationProfile_rewrapsTheDataKeys_andRotatedProfileReadsWithoutTheOldMasterKey() {
         try (var app = start("rotation")) {
             assertThat(app.getBean(DataKeyStore.class).findAll()).isNotEmpty()
@@ -111,7 +151,7 @@ class EndToEndTest {
     }
 
     @Test
-    @Order(4)
+    @Order(5)
     void replaceDataKey_encryptsEveryValueAgain_andDeletesTheOldKey() {
         try (var app = start("rotated")) {
             DataKeyStore store = app.getBean(DataKeyStore.class);
@@ -127,7 +167,7 @@ class EndToEndTest {
     }
 
     @Test
-    @Order(5)
+    @Order(6)
     void openBaoProfile_movesEveryDataKeyToOpenBao_andTheLocalMasterKeyIsNoLongerNeeded() throws Exception {
         try (var bao = new GenericContainer<>("quay.io/openbao/openbao:2.7.3")
                 .withEnv("BAO_DEV_ROOT_TOKEN_ID", "root-token-for-tests-only")

@@ -47,6 +47,7 @@ export const NAV: NavGroup[] = [
       { slug: 'getting-started', title: 'Getting started', file: 'docs/getting-started.md' },
       { slug: 'key-management', title: 'Key management', file: 'docs/key-management.md' },
       { slug: 'migration', title: 'Migration', file: 'docs/migration.md' },
+      { slug: 'queryable-encryption', title: 'Queryable fields', file: 'docs/queryable-encryption.md' },
     ],
   },
   {

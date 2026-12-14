@@ -46,7 +46,8 @@ class EnvelopeTest {
             Arguments.of(with(valid, 1, 0x4d)),
             Arguments.of(with(valid, 0, 0x47)),
             Arguments.of(with(valid, 2, 0x02)),
-            Arguments.of(with(valid, 3, 0x02)),
+            Arguments.of(with(valid, 3, 0x03)),
+            Arguments.of(with(valid, 3, 0x00)),
             Arguments.of(with(valid, 4, 0x03)),
             Arguments.of(with(valid, 4, 0x00)),
             Arguments.of(new byte[0]));
@@ -56,6 +57,16 @@ class EnvelopeTest {
     @MethodSource("mutilated")
     void parse_ofMutilatedValue_throws(byte[] stored) {
         assertThatThrownBy(() -> Envelope.parse(stored)).isInstanceOf(MalformedEnvelopeException.class);
+    }
+
+    @Test
+    void parse_ofAlgorithm2_readsTheDeterministicAlgorithm() {
+        var envelope = new Envelope(Algorithm.XAES_256_GCM_DET, ValueType.STRING, ID, filled(24, 0x5a), filled(16, 0xa5));
+        byte[] bytes = envelope.toBytes();
+        assertThat(bytes[3]).isEqualTo((byte) 0x02);
+        assertThat(Envelope.parse(bytes)).isEqualTo(envelope);
+        assertThat(Algorithm.of((byte) 0x02)).isEqualTo(Algorithm.XAES_256_GCM_DET);
+        assertThat(Algorithm.of((byte) 0x01)).isEqualTo(Algorithm.XAES_256_GCM);
     }
 
     @Test

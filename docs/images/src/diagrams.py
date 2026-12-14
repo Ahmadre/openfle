@@ -1030,9 +1030,122 @@ def database_view(theme, t, static=False):
     return s.svg()
 
 
+# ---------------------------------------------------------------- picture 8: queryable fields
+
+QE_DURATION = 22.0
+QE_PHASES = [
+    (0.6, 5.0, "Saving a queryable field: OpenFLE derives the nonce from the value with HMAC-SHA-256."),
+    (5.0, 8.6, "XAES-256-GCM encrypts with that nonce. Algorithm 02 marks the value as queryable."),
+    (8.6, 12.0, "The same address gives the same bytes again; another address gives other bytes."),
+    (12.0, 16.4, "Searching: OpenFLE encrypts the operand the same way, and MongoDB finds it through its index."),
+    (16.4, 19.6, "The matches come back and are decrypted. The plaintext never reaches MongoDB."),
+    (19.6, 22.0, "The price: equal values show as equal bytes. Use it for fields with many distinct values."),
+]
+QE_STEPS = [
+    ("synthetic nonce", "HMAC-SHA-256 over header, field name and value", 0.6, 5.0),
+    ("XAES-256-GCM, algorithm 02", "same value, same field, same key: same bytes", 5.0, 8.6),
+    ("search value", "the operand is encrypted the same way", 12.0, 16.4),
+]
+QE_ANN, QE_GRACE = "ann@example.org", "grace@example.com"
+QE_ROWS = (("a-1", QE_ANN, "9f3a c07b…", 6.9), ("a-2", QE_GRACE, "e15d 42a8…", 9.4),
+           ("a-3", QE_ANN, "9f3a c07b…", 10.8))
+
+
+def qe_row_y(i):
+    return 340 + 76 * i
+
+
+def queryable(theme, t, static=False):
+    s = Svg(theme)
+    if static:
+        t = QE_DURATION
+    fi = 1.0 if static else ez(t, 0.0, 0.6)
+    header(s, "Queryable fields", "The nonce comes from the value, so equal values give equal bytes and can be "
+                                  "searched for", fi)
+
+    # the application
+    s.rect(60, 170, 440, 610, stroke="line", r=18, shadow=True, op=fi)
+    s.text(84, 206, "application", size=16, weight=600, fill="muted", op=fi)
+    s.text(84, 258, "accounts.save(account)", size=17, weight=600, font=MONO, op=fi)
+    saving = QE_GRACE if 8.6 <= t < 10.0 and not static else QE_ANN
+    s.chip(280, 306, saving, "plain", "plain_soft", w=300, op=fi)
+    fo = 1.0 if static else ez(t, 12.0, 12.5)
+    s.text(84, 418, 'accounts.findByEmail(email)', size=17, weight=600, font=MONO, op=fo)
+    s.chip(280, 466, QE_ANN, "plain", "plain_soft", w=300, op=fo)
+    ro = 1.0 if static else ez(t, 17.4, 18.0)
+    s.text(84, 578, "2 accounts found", size=17, weight=700, fill="ok", op=ro)
+    for i, rid in enumerate(("a-1", "a-3")):
+        y = 630 + 58 * i
+        s.rect(84, y - 24, 392, 48, stroke="line", r=12, op=ro)
+        s.text(104, y + 6, rid, size=16, font=MONO, fill="muted", op=ro)
+        s.lock(170, y - 4, color="plain", open_=1.0, op=ro)
+        s.text(194, y + 6, QE_ANN, size=17, weight=600, font=MONO, fill="plain", op=ro)
+
+    # OpenFLE
+    steps_card(s, t, static, 540, 170, 520, "OpenFLE · account.email, queryable = true", QE_STEPS, fi)
+    s.rect(540, 540, 520, 240, stroke="line", r=18, shadow=True, op=fi)
+    s.text(564, 576, "same input, same output", size=16, weight=600, fill="muted", op=fi)
+    vo = 1.0 if static else ez(t, 1.6, 2.1)
+    no = 1.0 if static else ez(t, 3.0, 3.5)
+    co = 1.0 if static else ez(t, 6.0, 6.5)
+    grace = not static and 8.6 <= t < 10.0
+    s.text(564, 626, "value", size=16, fill="muted", op=vo)
+    s.chip(830, 620, QE_GRACE if grace else QE_ANN, "plain", "plain_soft", w=300, op=vo)
+    s.text(564, 684, "nonce", size=16, fill="muted", op=no)
+    s.chip(830, 678, "c41d 08e2 …" if grace else "3b07 5e91 …", "nonce", "nonce_soft", w=300, op=no)
+    s.text(564, 742, "stored", size=16, fill="muted", op=co)
+    s.chip(830, 736, "02 · e15d 42a8 …" if grace else "02 · 9f3a c07b …", "cipher", "cipher_soft", w=300, op=co)
+    eq = 1.0 if static else ez(t, 14.0, 14.5)
+    s.check(1012, 736, op=eq)
+
+    # MongoDB
+    mongodb(s, 1100, 170, 440, 610, fi)
+    panel(s, 1124, 230, 392, 526, "accounts", "unique index on email", fi)
+    hit = 1.0 if static else ez(t, 14.8, 15.4)
+    for i, (rid, _, bytes_, at) in enumerate(QE_ROWS):
+        y = qe_row_y(i)
+        op = 1.0 if static else ez(t, at, at + 0.5)
+        match = hit if rid != "a-2" else 0.0
+        s.rect(1144, y - 28, 352, 56, stroke="line", r=12, op=op)
+        s.rect(1144, y - 28, 352, 56, fill="key_soft", stroke="key", r=12, op=op * match)
+        s.text(1164, y + 6, rid, size=16, font=MONO, fill="muted", op=op)
+        s.lock(1226, y - 4, op=op)
+        s.text(1250, y + 6, "02 · " + bytes_, size=17, weight=700, font=MONO, fill="cipher", op=op)
+        s.check(1470, y, op=op * match)
+    same = 1.0 if static else ez(t, 11.2, 11.8)
+    s.add(f'<path d="M1504,{qe_row_y(0)} h14 V{qe_row_y(2)} h-14" fill="none" stroke="{s.c("nonce")}" '
+          f'stroke-width="3" stroke-linejoin="round" stroke-linecap="round" opacity="{same:.3f}"/>')
+    s.text(1320, qe_row_y(3) + 4, "a-1 and a-3: the same bytes", size=16, weight=600, fill="nonce",
+           anchor="middle", op=same)
+    s.text(1320, qe_row_y(3) + 30, "a-2: other bytes", size=16, fill="muted", anchor="middle", op=same)
+
+    if not static:
+        flow(s, (500, 306), (564, 300), "plain", op=min(ez(t, 0.8, 1.0), 1 - ez(t, 2.0, 2.4)),
+             travel=span(t, 0.9, 1.9))
+        flow(s, (1060, 736), (1144, qe_row_y(0)), "cipher", op=min(ez(t, 6.2, 6.4), 1 - ez(t, 7.4, 7.8)),
+             travel=span(t, 6.3, 7.1))
+        for i, start in ((1, 8.7), (2, 10.1)):
+            flow(s, (500, 306), (564, 300), "plain", op=min(ez(t, start, start + 0.2), 1 - ez(t, start + 0.6, start + 0.8)),
+                 travel=span(t, start + 0.05, start + 0.5))
+            flow(s, (1060, 736), (1144, qe_row_y(i)), "cipher",
+                 op=min(ez(t, start + 0.5, start + 0.7), 1 - ez(t, start + 1.1, start + 1.3)),
+                 travel=span(t, start + 0.55, start + 1.05))
+        flow(s, (500, 466), (564, 484), "plain", op=min(ez(t, 12.3, 12.5), 1 - ez(t, 13.4, 13.8)),
+             travel=span(t, 12.4, 13.3))
+        flow(s, (1060, 736), (1124, 288), "cipher", op=min(ez(t, 13.8, 14.0), 1 - ez(t, 15.0, 15.4)),
+             travel=span(t, 13.9, 14.8))
+        flow(s, (1144, qe_row_y(0)), (1060, 736), "cipher", op=min(ez(t, 16.4, 16.6), 1 - ez(t, 17.2, 17.5)),
+             travel=span(t, 16.5, 17.0))
+        flow(s, (540, 620), (476, 630), "plain", op=min(ez(t, 16.9, 17.1), 1 - ez(t, 17.8, 18.1)),
+             travel=span(t, 17.0, 17.4))
+        caption(s, t, QE_PHASES)
+    return s.svg()
+
+
 # ---------------------------------------------------------------- rendering
 
 SCENES = {
+    "queryable": (queryable, QE_DURATION),
     "write-and-read": (write_and_read, DURATION),
     "key-levels": (key_levels, KL_DURATION),
     "rotate-master-key": (rotate_master, RM_DURATION),

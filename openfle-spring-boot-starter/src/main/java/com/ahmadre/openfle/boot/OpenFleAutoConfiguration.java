@@ -5,6 +5,7 @@
 package com.ahmadre.openfle.boot;
 
 import com.ahmadre.openfle.core.FieldEncryptor;
+import com.ahmadre.openfle.core.FieldModes;
 import com.ahmadre.openfle.core.LegacyValueReader;
 import com.ahmadre.openfle.core.key.DataKeyStore;
 import com.ahmadre.openfle.core.key.DataKeys;
@@ -81,8 +82,11 @@ public final class OpenFleAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     OpenFleStartupRunner openFleStartupRunner(StartupValidator validator, DataKeyStore store,
-            ObjectProvider<DataKeys> dataKeys, ObjectProvider<FieldMigrator> migrator, OpenFleProperties properties) {
+            ObjectProvider<DataKeys> dataKeys, ObjectProvider<FieldMigrator> migrator,
+            ObjectProvider<FieldModes> modes, ObjectProvider<ModeChangeCompletion> completion,
+            OpenFleProperties properties) {
         return new OpenFleStartupRunner(validator, store, dataKeys::getObject, migrator::getObject,
-                properties.isRewrapOnStartup(), properties.isMigrateOnStartup());
+                modes::getIfAvailable, completion::getIfAvailable, properties.isRewrapOnStartup(),
+                properties.isMigrateOnStartup());
     }
 }

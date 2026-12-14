@@ -6,6 +6,58 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
+Adds queryable fields: equality queries on encrypted fields. Run every instance on 1.2.0 before
+the first field becomes queryable; versions 1.0 and 1.1 cannot read the new values and fail with
+`Unknown algorithm code 2`. The library cannot enforce that. The layout of value format 1 and the
+documents in `openfle_keys` are unchanged.
+
+To make an existing field queryable: run every instance on 1.2.0, roll out `queryable = true`,
+wait until the migration has confirmed the field (ten minutes with the defaults; the starter
+schedules the run), and create a unique index only after that. The way back goes through
+`FieldModeSwitch.beginSwitchToRandom` and `finishSwitchToRandom`. Applications without queryable
+fields get the collection `openfle_fields` with one entry per encrypted field and nothing else
+changes.
+
+### Added
+
+- `@EncryptedField(queryable = true)`: the field is encrypted with algorithm `0x02` (XAES-256-GCM
+  with a synthetic nonce), so the same value gives the same bytes. `$eq`, `$ne`, `$in` and `$nin`
+  work, also in repository methods, with `Page` and `Window`, and with a unique index. Other
+  operators throw `EncryptedFieldNotQueryableException`. Test vectors in
+  `vectors/queryable-1.json`.
+- Queryable fields have their own data keys, in the key scope plus `/det`.
+  `KeyRotation.beginQueryableRekey` and `finishQueryableRekey` replace them; `rotateDataKey`
+  refuses such a scope.
+- The collection `openfle_fields` holds one document per encrypted field name and key scope and
+  records whether the field is written in random or queryable form. Every instance writes a field
+  in the recorded form, whatever its own annotation says, and searches only after a migration run
+  has confirmed the field. `FieldModeStore`, `MongoFieldModeStore`, `FieldModes`,
+  `FieldModeReconciler`.
+- `FieldModeSwitch` turns a queryable field back to random values.
+- Documentation: a page on queryable fields with an animation, and the sample application with a
+  queryable e-mail address, a unique index and keyset paging.
+- `KeyChangeInProgressException` (writing a queryable field while its data key is replaced) and
+  `QueryableFieldNotReadyException` (searching a field that is not confirmed).
+- `MigrationReport` counts `stray` values: values in the wrong form in a confirmed field.
+- Starter: `openfle.fields-collection` and `openfle.complete-mode-changes`, which schedules the
+  confirming migration run. The health component shows each field's phase and whether it can be
+  searched, and whether a data key is being replaced. The startup log names each field with its
+  phase.
+- The startup check refuses a field name and key scope that is queryable in one place and not in
+  another.
+
+### Changed
+
+- `FieldContext` has a third component, `queryable`. The constructor with two arguments stays and
+  means `false`.
+- The `FieldEncryptor` constructor takes `FieldModes`; the constructor with `DataKeys` alone stays.
+- The migration converts values between random and queryable form, and counts a value that a
+  unique index refuses as failed, naming the field and the document id.
+- Key caches expire by monotonic time, so a clock set back does not keep an entry longer.
+- `DataKeys.delete` also clears the active key of the scope from the cache.
+
 ## [1.1.0] - 2026-12-13
 
 Adds OpenBao Transit as a key service. Value format 1 and the documents in `openfle_keys` are
@@ -66,6 +118,7 @@ First stable release. Value format 1 and the documents in `openfle_keys` are fro
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
 
-[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Ahmadre/openfle/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Ahmadre/openfle/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ahmadre/openfle/releases/tag/v1.0.0

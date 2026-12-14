@@ -48,7 +48,7 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet --only-binary=:all: cryptography==51.0.1
-          "$RUNNER_TEMP/venv/bin/python" -I scripts/verify-vectors.py vectors/format-1.json
+          "$RUNNER_TEMP/venv/bin/python" -I scripts/verify-vectors.py vectors/format-1.json vectors/queryable-1.json
 
   published:
     if: github.event_name != 'schedule'

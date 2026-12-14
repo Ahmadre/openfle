@@ -62,6 +62,26 @@ class StartupValidatorTest {
     }
 
     @Test
+    void validate_mixedModesForOneField_fails() {
+        var validator = new StartupValidator(EncryptedFieldScannerTest.context(MixedRandom.class, MixedQueryable.class),
+                wired(), () -> keyEncryptor, store);
+
+        assertThatThrownBy(validator::validate)
+                .isInstanceOf(FieldEncryptionConfigurationException.class)
+                .hasMessageContaining("shared.email")
+                .hasMessageContaining(MixedRandom.class.getName() + ".email")
+                .hasMessageContaining(MixedQueryable.class.getName() + ".contact");
+    }
+
+    @Test
+    void validate_sameModeForOneFieldInTwoTypes_passes() {
+        var validator = new StartupValidator(EncryptedFieldScannerTest.context(Account.class, MixedRandom.class),
+                wired(), () -> keyEncryptor, store);
+
+        assertThat(validator.validate()).extracting(EncryptedFieldLocation::path).contains("email");
+    }
+
+    @Test
     void validate_ofInvalidName_fails() {
         var validator = new StartupValidator(EncryptedFieldScannerTest.context(BadName.class), wired(), () -> keyEncryptor, store);
 
@@ -174,6 +194,26 @@ class StartupValidatorTest {
         byte[] bytes = new byte[32];
         java.util.Arrays.fill(bytes, (byte) value);
         return bytes;
+    }
+
+    @Document("mixed_random")
+    static class MixedRandom {
+
+        @Id
+        String id;
+
+        @EncryptedField("shared.email")
+        String email;
+    }
+
+    @Document("mixed_queryable")
+    static class MixedQueryable {
+
+        @Id
+        String id;
+
+        @EncryptedField(value = "shared.email", queryable = true)
+        String contact;
     }
 
     @Document("bad_types")

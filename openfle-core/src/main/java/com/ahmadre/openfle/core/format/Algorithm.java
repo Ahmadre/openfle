@@ -7,8 +7,14 @@ package com.ahmadre.openfle.core.format;
 /** Encryption algorithm of a value, byte 3 of format 1. */
 public enum Algorithm {
 
-    /** XAES-256-GCM, code {@code 0x01}. */
-    XAES_256_GCM((byte) 0x01);
+    /** XAES-256-GCM with a random nonce, code {@code 0x01}. */
+    XAES_256_GCM((byte) 0x01),
+
+    /**
+     * XAES-256-GCM with a synthetic nonce, code {@code 0x02}: the same value in the same field under the same data
+     * key gives the same bytes, so the stored value can be searched for. Read exactly like {@link #XAES_256_GCM}.
+     */
+    XAES_256_GCM_DET((byte) 0x02);
 
     private final byte code;
 
