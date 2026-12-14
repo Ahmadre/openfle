@@ -146,6 +146,34 @@ class QueryableMigrationIntegrationTest {
         assertThat(after.search("people", "ann@example.org")).containsExactly("a");
     }
 
+    /**
+     * A run that begins before the wait is over can pass documents that an instance which has not read the
+     * announcement yet writes in random form afterwards; it must not confirm, even when it ends after the wait.
+     */
+    @Test
+    void runStartedBeforeTheWait_doesNotConfirm_evenIfItEndsAfterIt() {
+        var before = fixture.new Instance(PersonRandom.class);
+        before.start();
+        before.store("people", "b", "bob@example.org");
+        var after = fixture.new Instance(PersonQueryable.class);
+        after.start();
+        FieldMigrator migrator = after.migrator();
+        byte[] random = new FieldEncryptor(after.keys).encrypt("ann@example.org", QueryableFixture.RANDOM);
+        migrator.beforeWrite((collection, id) -> {
+            // behind the run's position, an instance that still knows the field as random stores a value
+            fixture.collection("people").insertOne(new Document("_id", "a")
+                    .append("email", new Binary(Envelope.BSON_SUBTYPE, random)));
+            settle(after);
+        });
+
+        migrator.run();
+
+        assertThatThrownBy(() -> after.search("people", "ann@example.org"))
+                .isInstanceOf(QueryableFieldNotReadyException.class);
+        after.migrate();
+        assertThat(after.search("people", "ann@example.org")).containsExactly("a");
+    }
+
     @Test
     void twoApplications_eachConfirmsItsOwnPlaces() {
         var people = fixture.new Instance(PersonQueryable.class);

@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -41,7 +42,8 @@ class FieldModesTest {
         final FieldEncryptor encryptor = new FieldEncryptor(keys, modes);
 
         boolean confirm(FieldContext context) {
-            return modes.confirmSearchable(context, keys.active(AS_QUERYABLE.dataKeyScope()).id());
+            return modes.confirmSearchable(context, keys.active(AS_QUERYABLE.dataKeyScope()).id(),
+                    modes.clock().instant());
         }
     }
 
@@ -51,6 +53,37 @@ class FieldModesTest {
 
     private Phase phase() {
         return register.find(AS_RANDOM.name(), AS_RANDOM.keyScope()).orElseThrow().phase();
+    }
+
+    @Test
+    void confirmSearchable_ofARunThatBeganBeforeTheWait_isRefusedAfterTheWaitToo() {
+        Instance o = new Instance();
+        o.modes.declare(AS_RANDOM, PLACES);
+        Instance n = new Instance();
+        n.modes.declare(AS_QUERYABLE, PLACES);
+        Instant runStartedAt = time.now();
+        UUID key = n.keys.active(AS_QUERYABLE.dataKeyScope()).id();
+
+        time.setTo(n.modes.settledAt(AS_QUERYABLE).plusSeconds(1));
+
+        assertThat(n.modes.confirmSearchable(AS_QUERYABLE, key, runStartedAt)).isFalse();
+        assertThat(phase()).isEqualTo(Phase.TO_QUERYABLE);
+        assertThat(n.modes.confirmSearchable(AS_QUERYABLE, key, time.now())).isTrue();
+    }
+
+    @Test
+    void confirmSearchable_afterTheFieldWasAnnouncedAgainDuringTheRun_isRefused() {
+        Instance n = new Instance();
+        n.modes.declare(AS_QUERYABLE, PLACES);
+        time.setTo(n.modes.settledAt(AS_QUERYABLE).plusSeconds(1));
+        Instant runStartedAt = time.now();
+        // during a long run the field goes back to random and is announced again by another instance
+        register.move(AS_QUERYABLE.name(), AS_QUERYABLE.keyScope(), Phase.TO_QUERYABLE, Phase.RANDOM, time.now());
+        time.advance(Duration.ofMinutes(1));
+        register.move(AS_QUERYABLE.name(), AS_QUERYABLE.keyScope(), Phase.RANDOM, Phase.TO_QUERYABLE, time.now());
+        UUID key = n.keys.active(AS_QUERYABLE.dataKeyScope()).id();
+
+        assertThat(n.modes.confirmSearchable(AS_QUERYABLE, key, runStartedAt)).isFalse();
     }
 
     @Test

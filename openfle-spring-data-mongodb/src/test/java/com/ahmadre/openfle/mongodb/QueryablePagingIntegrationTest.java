@@ -89,7 +89,8 @@ class QueryablePagingIntegrationTest extends MongoIntegrationTest {
     static void confirm(FieldEncryptor encryptor, DataKeys dataKeys, String field, String place) {
         var context = new FieldContext(field, "default", true);
         encryptor.modes().declare(context, Set.of(place));
-        assertThat(encryptor.modes().confirmSearchable(context, dataKeys.active(context.dataKeyScope()).id()))
+        assertThat(encryptor.modes().confirmSearchable(context, dataKeys.active(context.dataKeyScope()).id(),
+                encryptor.modes().clock().instant()))
                 .isTrue();
     }
 

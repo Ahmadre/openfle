@@ -51,7 +51,8 @@ class QueryableRekeyTest {
     }
 
     private void confirm(FieldEncryptor encryptor, DataKeys keys) {
-        assertThat(encryptor.modes().confirmSearchable(EMAIL, keys.active(EMAIL.dataKeyScope()).id())).isTrue();
+        assertThat(encryptor.modes().confirmSearchable(EMAIL, keys.active(EMAIL.dataKeyScope()).id(),
+                encryptor.modes().clock().instant())).isTrue();
     }
 
     @Test

@@ -134,17 +134,21 @@ public final class FieldModes {
     /**
      * Confirms, after a migration run without failed and without skipped values for the field, that every value
      * in this application's places is searchable under the active key. Refused for a field in {@link Phase#RANDOM}
-     * or {@link Phase#TO_RANDOM}, and in {@link Phase#TO_QUERYABLE} before {@link #settledAt(FieldContext)}, since
-     * an instance that has not read the announcement may still write random values.
+     * or {@link Phase#TO_RANDOM}, and in {@link Phase#TO_QUERYABLE} if the run began before
+     * {@link #settledAt(FieldContext)}: until then an instance that has not read the announcement may still write
+     * random values, also into documents the run has already passed. An announcement made while the run went on moves
+     * that time past the start of the run, so it is refused as well.
      *
      * @param context the field
      * @param activeKey the active data key of the field's queryable scope
+     * @param runStartedAt when the migration run began, by {@link #clock()}
      * @return whether the register recorded the confirmation
      */
-    public boolean confirmSearchable(FieldContext context, UUID activeKey) {
+    public boolean confirmSearchable(FieldContext context, UUID activeKey, Instant runStartedAt) {
         Objects.requireNonNull(activeKey, "activeKey");
+        Objects.requireNonNull(runStartedAt, "runStartedAt");
         FieldState state = refresh(context);
-        if (state.phase() == Phase.TO_QUERYABLE && clock.instant().isBefore(settledAt(state))) {
+        if (state.phase() == Phase.TO_QUERYABLE && runStartedAt.isBefore(settledAt(state))) {
             return false;
         }
         if (state.phase() != Phase.TO_QUERYABLE && state.phase() != Phase.QUERYABLE) {
@@ -194,6 +198,13 @@ public final class FieldModes {
         }
         store.move(context.name(), context.keyScope(), Phase.TO_RANDOM, Phase.RANDOM, clock.instant());
         refresh(context);
+    }
+
+    /**
+     * @return the wall clock of this view, which also stamps the times in the register
+     */
+    public Clock clock() {
+        return clock;
     }
 
     private Instant settledAt(FieldState state) {

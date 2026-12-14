@@ -33,7 +33,8 @@ class QueryableSearchTest {
 
     private void declareAndConfirm(Set<String> places) {
         modes.declare(EMAIL, places);
-        assertThat(modes.confirmSearchable(EMAIL, keys.active(EMAIL.dataKeyScope()).id())).isTrue();
+        assertThat(modes.confirmSearchable(EMAIL, keys.active(EMAIL.dataKeyScope()).id(),
+                modes.clock().instant())).isTrue();
     }
 
     @Test
@@ -61,7 +62,7 @@ class QueryableSearchTest {
     @Test
     void searchValue_whenConfirmedKeyIsNotActive_isRefused() {
         modes.declare(EMAIL, Set.of("members:email"));
-        modes.confirmSearchable(EMAIL, UUID.randomUUID());
+        modes.confirmSearchable(EMAIL, UUID.randomUUID(), modes.clock().instant());
 
         assertThatThrownBy(() -> encryptor.searchValue("ann", EMAIL))
                 .isInstanceOf(QueryableFieldNotReadyException.class);
@@ -91,7 +92,8 @@ class QueryableSearchTest {
 
     @Test
     void searchValue_ofUndeclaredNewField_isAllowedOnceConfirmed() {
-        assertThat(modes.confirmSearchable(EMAIL, keys.active(EMAIL.dataKeyScope()).id())).isTrue();
+        assertThat(modes.confirmSearchable(EMAIL, keys.active(EMAIL.dataKeyScope()).id(),
+                modes.clock().instant())).isTrue();
 
         assertThat(encryptor.searchValue("ann", EMAIL)).isEqualTo(encryptor.encrypt("ann", EMAIL));
     }
@@ -117,7 +119,7 @@ class QueryableSearchTest {
         modes.declare(EMAIL, Set.of("members:email"));
 
         assertThat(encryptor.isSearchable(EMAIL)).isFalse();
-        assertThat(encryptor.confirmSearchable(EMAIL)).isTrue();
+        assertThat(encryptor.confirmSearchable(EMAIL, modes.clock().instant())).isTrue();
         assertThat(encryptor.isSearchable(EMAIL)).isTrue();
         assertThat(modes.state(EMAIL).confirmedKey()).isEqualTo(keys.active("default/det").id());
     }
@@ -137,7 +139,7 @@ class QueryableSearchTest {
         declareAndConfirm(Set.of("members:email"));
         keys.rotate(EMAIL.dataKeyScope());
         time.advance(TTL.plus(TTL).plusSeconds(1));
-        encryptor.confirmSearchable(EMAIL);
+        encryptor.confirmSearchable(EMAIL, modes.clock().instant());
 
         assertThat(encryptor.isSearchable(EMAIL)).isFalse();
     }
@@ -147,7 +149,7 @@ class QueryableSearchTest {
         var note = new FieldContext("customer.note", "default");
         modes.declare(note, Set.of("members:note"));
 
-        assertThat(encryptor.confirmSearchable(note)).isFalse();
+        assertThat(encryptor.confirmSearchable(note, modes.clock().instant())).isFalse();
         assertThat(encryptor.isConfirmedAt(note, "members:note")).isFalse();
     }
 }

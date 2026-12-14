@@ -19,6 +19,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.UUID;
@@ -171,17 +172,18 @@ public final class FieldEncryptor {
     /**
      * Records in the register that every value of this application's places of the field is searchable under the
      * active key of its queryable scope. Call it only after a migration run without failed and without skipped values
-     * for the field; see {@link FieldModes#confirmSearchable(FieldContext, UUID)} for when it is refused.
+     * for the field; see {@link FieldModes#confirmSearchable(FieldContext, UUID, Instant)} for when it is refused.
      *
      * @param context the field
+     * @param runStartedAt when that migration run began, by the clock of {@link #modes()}
      * @return whether the register recorded the confirmation
      */
-    public boolean confirmSearchable(FieldContext context) {
+    public boolean confirmSearchable(FieldContext context, Instant runStartedAt) {
         Objects.requireNonNull(context, "context");
         if (!modes.state(context).deterministic()) {
             return false;
         }
-        return modes.confirmSearchable(context, keys.active(queryable(context).dataKeyScope()).id());
+        return modes.confirmSearchable(context, keys.active(queryable(context).dataKeyScope()).id(), runStartedAt);
     }
 
     /**

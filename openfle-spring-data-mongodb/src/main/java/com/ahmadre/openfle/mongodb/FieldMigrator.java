@@ -21,6 +21,7 @@ import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Projections;
 import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -144,6 +145,7 @@ public final class FieldMigrator {
 
     /** @return what this run did */
     public MigrationReport run() {
+        Instant startedAt = encryptor.modes().clock().instant();
         Map<String, long[]> counts = new TreeMap<>();
         fieldNames.forEach(name -> counts.put(name, new long[SLOTS]));
         Set<String> confirmedBefore = new TreeSet<>();
@@ -170,7 +172,7 @@ public final class FieldMigrator {
                     + " instance writing these fields runs a version of OpenFLE that follows the register of field"
                     + " modes.");
         }
-        confirmClean(counts);
+        confirmClean(counts, startedAt);
         String refused = counts.entrySet().stream()
                 .filter(e -> e.getValue()[REFUSED] > 0)
                 .map(e -> e.getKey() + "=" + e.getValue()[REFUSED])
@@ -184,13 +186,13 @@ public final class FieldMigrator {
         return report;
     }
 
-    private void confirmClean(Map<String, long[]> counts) {
+    private void confirmClean(Map<String, long[]> counts, Instant startedAt) {
         Set<String> done = new TreeSet<>();
         for (EncryptedFieldLocation location : locations) {
             long[] c = counts.get(location.context().name());
             if (location.context().queryable() && c[FAILED] == 0 && c[SKIPPED] == 0
                     && done.add(location.context().keyScope() + "/" + location.context().name())) {
-                encryptor.confirmSearchable(location.context());
+                encryptor.confirmSearchable(location.context(), startedAt);
             }
         }
     }
