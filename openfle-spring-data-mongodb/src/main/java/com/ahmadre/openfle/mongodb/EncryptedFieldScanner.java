@@ -95,7 +95,7 @@ public final class EncryptedFieldScanner {
     private static FieldContext context(EncryptedField annotation, MongoPersistentEntity<?> entity,
             MongoPersistentProperty property) {
         try {
-            return new FieldContext(annotation.value(), annotation.key());
+            return new FieldContext(annotation.value(), annotation.key(), annotation.queryable());
         } catch (IllegalArgumentException e) {
             throw new FieldEncryptionConfigurationException(
                     "@EncryptedField on " + entity.getType().getName() + "." + property.getName() + ": " + e.getMessage());

@@ -32,4 +32,14 @@ public @interface EncryptedField {
 
     /** @return the key scope: 1 to 64 characters from the same set */
     String key() default "default";
+
+    /**
+     * Whether the field can be searched for equality ({@code is}, {@code ne}, {@code in}, {@code nin} and derived
+     * queries such as {@code findByEmail}). Equal values of the field then give equal stored bytes under the data
+     * keys of {@code <key>/det}, which shows which documents hold the same value; ordering, prefix and pattern
+     * queries stay refused.
+     *
+     * @return whether the field is queryable for equality
+     */
+    boolean queryable() default false;
 }

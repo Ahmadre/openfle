@@ -12,6 +12,7 @@ import com.ahmadre.openfle.core.format.MalformedEnvelopeException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.bson.BsonBinarySubType;
 import org.bson.types.Binary;
 import org.springframework.data.mongodb.core.convert.MongoConversionContext;
@@ -26,6 +27,7 @@ import org.springframework.data.mongodb.core.convert.MongoValueConverter;
 public final class EncryptedFieldConverter implements MongoValueConverter<Object, Object> {
 
     private static final Set<String> PASS_THROUGH_QUERY_OPERATORS = Set.of("$exists", "$type");
+    private static final Set<String> EQUALITY_OPERATORS = Set.of("$eq", "$ne", "$in", "$nin");
 
     private final FieldEncryptor encryptor;
     private final FieldContext context;
@@ -56,10 +58,7 @@ public final class EncryptedFieldConverter implements MongoValueConverter<Object
     public Object write(Object value, MongoConversionContext conversionContext) {
         OperatorContext operator = conversionContext.getOperatorContext();
         if (operator != null && !operator.isWriteOperation()) {
-            if (PASS_THROUGH_QUERY_OPERATORS.contains(operator.operator())) {
-                return value;
-            }
-            throw new EncryptedFieldNotQueryableException(context.name(), operator.operator());
+            return query(operator.operator(), value);
         }
         if (javaType == String.class && value instanceof String text) {
             return new Binary(Envelope.BSON_SUBTYPE, encryptor.encrypt(text, context));
@@ -73,6 +72,33 @@ public final class EncryptedFieldConverter implements MongoValueConverter<Object
         throw new IllegalArgumentException("Field " + context.name() + " of type " + javaType.getSimpleName()
                 + " cannot store a value of type " + (value == null ? "null" : value.getClass().getTypeName())
                 + "; it would be stored unencrypted");
+    }
+
+    /**
+     * A value in a query: {@code $exists} and {@code $type} pass unchanged; a queryable field compared for equality
+     * gets the stored form of the value; everything else is refused before anything is sent.
+     */
+    private Object query(String operator, Object value) {
+        if (PASS_THROUGH_QUERY_OPERATORS.contains(operator)) {
+            return value;
+        }
+        if (value instanceof Pattern) {
+            throw new EncryptedFieldNotQueryableException(context.name(), "$regex", context.queryable());
+        }
+        if (!context.queryable() || !EQUALITY_OPERATORS.contains(operator)) {
+            throw new EncryptedFieldNotQueryableException(context.name(), operator, context.queryable());
+        }
+        if (value == null) {
+            return null;
+        }
+        if (javaType == String.class && value instanceof String text) {
+            return new Binary(Envelope.BSON_SUBTYPE, encryptor.searchValue(text, context));
+        }
+        if (javaType == byte[].class && value instanceof byte[] bytes) {
+            return new Binary(Envelope.BSON_SUBTYPE, encryptor.searchValue(bytes, context));
+        }
+        throw new IllegalArgumentException("Field " + context.name() + " of type " + javaType.getSimpleName()
+                + " cannot be compared with a value of type " + value.getClass().getTypeName());
     }
 
     @Override
