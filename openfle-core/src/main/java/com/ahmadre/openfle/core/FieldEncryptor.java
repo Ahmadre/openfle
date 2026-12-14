@@ -23,7 +23,9 @@ import java.util.function.Supplier;
 
 /**
  * Encrypts and decrypts single field values in format 1. The field name is bound into every value: a value copied
- * into a field with another name does not decrypt. Thread-safe.
+ * into a field with another name does not decrypt. A queryable field ({@link FieldContext#queryable()}) is encrypted
+ * with algorithm {@code 0x02} under the data keys of {@link FieldContext#dataKeyScope()}, so the same value gives the
+ * same bytes; every field reads values of both algorithms. Thread-safe.
  *
  * <p>A failed check gives the same message for a wrong field, a changed value and a wrong key. Messages name the
  * field and the key id, never a value.
@@ -124,19 +126,28 @@ public final class FieldEncryptor {
     /**
      * @param stored a value in format 1
      * @param context the field
-     * @return whether the value uses the active data key of the field's scope
+     * @return whether the value uses the field's algorithm (deterministic for a queryable field, random otherwise)
+     *     and the active data key of {@link FieldContext#dataKeyScope()}
      */
     public boolean isCurrent(byte[] stored, FieldContext context) {
         Objects.requireNonNull(context, "context");
-        return keyIdOf(stored).equals(keys.active(context.keyScope()).id());
+        Envelope envelope = Envelope.parse(stored);
+        return envelope.algorithm() == algorithmOf(context)
+                && envelope.keyId().equals(keys.active(context.dataKeyScope()).id());
     }
 
     private byte[] seal(ValueType type, byte[] plaintext, FieldContext context) {
-        DataKeys.Resolved key = keys.active(context.keyScope());
-        byte[] header = Envelope.header(Algorithm.XAES_256_GCM, type, key.id());
-        byte[] nonce = nonceSource.get();
-        byte[] ciphertext = key.aead().seal(nonce, plaintext, aad(header, context));
-        return new Envelope(Algorithm.XAES_256_GCM, type, key.id(), nonce, ciphertext).toBytes();
+        Algorithm algorithm = algorithmOf(context);
+        DataKeys.Resolved key = keys.active(context.dataKeyScope());
+        byte[] header = Envelope.header(algorithm, type, key.id());
+        byte[] aad = aad(header, context);
+        byte[] nonce = context.queryable() ? key.aead().syntheticNonce(aad, plaintext) : nonceSource.get();
+        byte[] ciphertext = key.aead().seal(nonce, plaintext, aad);
+        return new Envelope(algorithm, type, key.id(), nonce, ciphertext).toBytes();
+    }
+
+    private static Algorithm algorithmOf(FieldContext context) {
+        return context.queryable() ? Algorithm.XAES_256_GCM_DET : Algorithm.XAES_256_GCM;
     }
 
     private byte[] open(ValueType expected, byte[] stored, FieldContext context) {

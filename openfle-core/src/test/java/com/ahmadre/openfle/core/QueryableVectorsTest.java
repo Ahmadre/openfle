@@ -6,8 +6,6 @@ package com.ahmadre.openfle.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.ahmadre.openfle.core.crypto.Xaes256Gcm;
-import com.ahmadre.openfle.core.format.Algorithm;
 import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.core.format.ValueType;
 import com.ahmadre.openfle.core.key.DataKeys;
@@ -55,28 +53,22 @@ class QueryableVectorsTest {
         byte[] value = Hex.decode(vector.get("value"));
         ValueType type = vector.get("type").equals("string") ? ValueType.STRING : ValueType.BYTES;
 
-        byte[] header = Envelope.header(Algorithm.XAES_256_GCM_DET, type, id);
-        byte[] name = vector.get("fieldName").getBytes(StandardCharsets.UTF_8);
-        byte[] aad = new byte[header.length + name.length];
-        System.arraycopy(header, 0, aad, 0, header.length);
-        System.arraycopy(name, 0, aad, header.length, name.length);
-        var aead = new Xaes256Gcm(dataKey);
-        byte[] nonce = aead.syntheticNonce(aad, plaintext);
-        assertThat(Hex.encode(nonce)).isEqualTo(vector.get("nonce"));
-        assertThat(Hex.encode(new Envelope(Algorithm.XAES_256_GCM_DET, type, id, nonce, aead.seal(nonce, plaintext, aad))
-                .toBytes())).isEqualTo(vector.get("value"));
-
         var master = new LocalKeyEncryptor(Map.of("m", MASTER), "m");
         var store = new InMemoryDataKeyStore();
         store.insertActive(new StoredDataKey(id, scope, StoredDataKey.State.ACTIVE, "m",
                 master.wrap(dataKey, DataKeys.wrapAad(id, scope)), Instant.EPOCH, null));
         var encryptor = new FieldEncryptor(new DataKeys(store, master, Duration.ofMinutes(5), Clock.systemUTC()));
-        var ctx = new FieldContext(vector.get("fieldName"), "default");
+        var ctx = new FieldContext(vector.get("fieldName"), "default", true);
+        assertThat(ctx.dataKeyScope()).isEqualTo(scope);
         if (type == ValueType.STRING) {
-            assertThat(encryptor.decryptString(value, ctx)).isEqualTo(new String(plaintext, StandardCharsets.UTF_8));
+            String text = new String(plaintext, StandardCharsets.UTF_8);
+            assertThat(Hex.encode(encryptor.encrypt(text, ctx))).isEqualTo(vector.get("value"));
+            assertThat(encryptor.decryptString(value, ctx)).isEqualTo(text);
         } else {
+            assertThat(Hex.encode(encryptor.encrypt(plaintext, ctx))).isEqualTo(vector.get("value"));
             assertThat(encryptor.decryptBytes(value, ctx)).isEqualTo(plaintext);
         }
+        assertThat(Hex.encode(Envelope.parse(value).nonce())).isEqualTo(vector.get("nonce"));
     }
 
     static List<Arguments> vectors() throws IOException {

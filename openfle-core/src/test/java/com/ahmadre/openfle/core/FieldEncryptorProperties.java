@@ -66,6 +66,36 @@ class FieldEncryptorProperties {
                 .isInstanceOf(AuthenticationFailedException.class);
     }
 
+    @Property(tries = 300)
+    void queryable_ofAnyText_roundTripsAndIsDeterministic(@ForAll("texts") String value, @ForAll("names") String name) {
+        var ctx = new FieldContext(name, "default", true);
+        byte[] stored = encryptor.encrypt(value, ctx);
+
+        assertThat(encryptor.encrypt(value, ctx)).isEqualTo(stored);
+        assertThat(encryptor.decryptString(stored, ctx)).isEqualTo(value);
+    }
+
+    @Property(tries = 300)
+    void queryable_ofAnyBytes_roundTripsAndIsDeterministic(@ForAll @Size(max = 512) byte[] value,
+            @ForAll("names") String name) {
+        var ctx = new FieldContext(name, "default", true);
+        byte[] stored = encryptor.encrypt(value, ctx);
+
+        assertThat(encryptor.encrypt(value, ctx)).isEqualTo(stored);
+        assertThat(encryptor.decryptBytes(stored, ctx)).isEqualTo(value);
+    }
+
+    @Property(tries = 1000)
+    void queryable_withAnyFlippedBit_throwsFieldEncryptionException(@ForAll("texts") String value,
+            @ForAll @IntRange(min = 0, max = Integer.MAX_VALUE) int position) {
+        var ctx = new FieldContext("f", "default", true);
+        byte[] stored = encryptor.encrypt(value, ctx);
+        int bit = position % (stored.length * 8);
+        stored[bit / 8] ^= (byte) (1 << (bit % 8));
+
+        assertThatThrownBy(() -> encryptor.decryptString(stored, ctx)).isInstanceOf(FieldEncryptionException.class);
+    }
+
     @Provide
     Arbitrary<String> texts() {
         Arbitrary<Integer> codePoints = Arbitraries.oneOf(

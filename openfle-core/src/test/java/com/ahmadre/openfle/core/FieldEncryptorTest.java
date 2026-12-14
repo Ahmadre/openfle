@@ -235,6 +235,119 @@ class FieldEncryptorTest {
         assertThat(FieldContext.of("x").keyScope()).isEqualTo("default");
     }
 
+    // Queryable fields: algorithm 0x02 under the key scope <scope>/det
+
+    private static final FieldContext Q = new FieldContext("customer.email", "default", true);
+    private static final FieldContext R = new FieldContext("customer.email", "default");
+
+    @Test
+    void fieldContext_twoArgumentConstructor_isNotQueryable() {
+        assertThat(R.queryable()).isFalse();
+        assertThat(R.dataKeyScope()).isEqualTo("default");
+        assertThat(Q.dataKeyScope()).isEqualTo("default" + FieldContext.QUERYABLE_SUFFIX).isEqualTo("default/det");
+        assertThatThrownBy(() -> new FieldContext("f", "default/det", true)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void queryable_sameValueSameField_givesIdenticalBytes() {
+        byte[] a = encryptor.encrypt("ann@example.org", Q);
+        byte[] b = encryptor.encrypt("ann@example.org", Q);
+
+        assertThat(a).isEqualTo(b);
+        assertThat(a[3]).isEqualTo((byte) 0x02);
+        assertThat(encryptor.decryptString(a, Q)).isEqualTo("ann@example.org");
+    }
+
+    @Test
+    void queryable_otherValue_otherField_otherScope_otherType_differ() {
+        byte[] base = encryptor.encrypt("ann", Q);
+
+        assertThat(encryptor.encrypt("anne", Q)).isNotEqualTo(base);
+        assertThat(encryptor.encrypt("ann", new FieldContext("customer.mail", "default", true))).isNotEqualTo(base);
+        assertThat(encryptor.encrypt("ann", new FieldContext("customer.email", "crm", true))).isNotEqualTo(base);
+        assertThat(encryptor.encrypt("ann".getBytes(StandardCharsets.UTF_8), Q)).isNotEqualTo(base);
+        // the nonce itself differs, not only the tag: one data key never sees one nonce with two messages
+        byte[] nonce = Envelope.parse(base).nonce();
+        assertThat(Envelope.parse(encryptor.encrypt("anne", Q)).nonce()).isNotEqualTo(nonce);
+        assertThat(Envelope.parse(encryptor.encrypt("ann", new FieldContext("customer.mail", "default", true))).nonce())
+                .isNotEqualTo(nonce);
+        assertThat(Envelope.parse(encryptor.encrypt("ann".getBytes(StandardCharsets.UTF_8), Q)).nonce())
+                .isNotEqualTo(nonce);
+    }
+
+    @Test
+    void queryable_valueCopiedToAnotherField_isRejected() {
+        byte[] stored = encryptor.encrypt("ann", Q);
+
+        assertThatThrownBy(() -> encryptor.decryptString(stored, new FieldContext("customer.mail", "default", true)))
+                .isInstanceOf(AuthenticationFailedException.class);
+    }
+
+    @Test
+    void queryable_usesItsOwnDataKeyScope() {
+        encryptor.encrypt("a", R);
+        encryptor.encrypt("a", Q);
+
+        assertThat(store.findAll()).extracting(StoredDataKey::scope).containsExactlyInAnyOrder("default", "default/det");
+        assertThat(encryptor.keyIdOf(encryptor.encrypt("a", Q))).isEqualTo(keys.active("default/det").id());
+    }
+
+    @Test
+    void rotatingTheRandomScope_leavesQueryableValuesCurrent() {
+        byte[] queryable = encryptor.encrypt("ann", Q);
+        byte[] random = encryptor.encrypt("ann", R);
+
+        keys.rotate("default");
+
+        assertThat(encryptor.isCurrent(queryable, Q)).isTrue();
+        assertThat(encryptor.encrypt("ann", Q)).isEqualTo(queryable);
+        assertThat(encryptor.isCurrent(random, R)).isFalse();
+    }
+
+    @Test
+    void eachModeReadsTheOther_butIsNotCurrent() {
+        byte[] queryable = encryptor.encrypt("ann", Q);
+        byte[] random = encryptor.encrypt("ann", R);
+
+        assertThat(encryptor.decryptString(queryable, R)).isEqualTo("ann");
+        assertThat(encryptor.decryptString(random, Q)).isEqualTo("ann");
+        assertThat(encryptor.isCurrent(queryable, R)).isFalse();
+        assertThat(encryptor.isCurrent(random, Q)).isFalse();
+        assertThat(encryptor.isCurrent(queryable, Q)).isTrue();
+        assertThat(encryptor.isCurrent(random, R)).isTrue();
+    }
+
+    @Test
+    void isCurrent_ofQueryableValueWithTheRandomKeyId_isFalse() {
+        byte[] random = encryptor.encrypt("ann", R);
+        byte[] forged = random.clone();
+        forged[3] = 0x02;
+
+        assertThat(encryptor.isCurrent(forged, R)).isFalse();
+    }
+
+    @Test
+    void emptyValue_roundTripsDeterministically() {
+        byte[] text = encryptor.encrypt("", Q);
+        byte[] bytes = encryptor.encrypt(new byte[0], Q);
+
+        assertThat(text).hasSize(61).isEqualTo(encryptor.encrypt("", Q)).isNotEqualTo(bytes);
+        assertThat(bytes).hasSize(61).isEqualTo(encryptor.encrypt(new byte[0], Q));
+        assertThat(encryptor.decryptString(text, Q)).isEmpty();
+        assertThat(encryptor.decryptBytes(bytes, Q)).isEmpty();
+    }
+
+    @Test
+    void fiveMegabytes_roundTrips() {
+        byte[] big = new byte[5 * 1024 * 1024];
+        new Random(2).nextBytes(big);
+
+        byte[] stored = encryptor.encrypt(big, Q);
+
+        assertThat(stored).isEqualTo(encryptor.encrypt(big, Q));
+        assertThat(encryptor.decryptBytes(stored, Q)).isEqualTo(big);
+    }
+
     private static DataKeys keysOver(InMemoryDataKeyStore store) {
         return new DataKeys(store, new LocalKeyEncryptor(Map.of("m", MASTER), "m"), Duration.ofMinutes(5),
                 Clock.systemUTC());
