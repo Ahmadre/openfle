@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
 Adds queryable fields: equality queries on encrypted fields. Run every instance on 1.2.0 before
 the first field becomes queryable; versions 1.0 and 1.1 cannot read the new values and fail with
 `Unknown algorithm code 2`. The library cannot enforce that. The layout of value format 1 and the
@@ -34,6 +36,8 @@ changes.
   has confirmed the field. `FieldModeStore`, `MongoFieldModeStore`, `FieldModes`,
   `FieldModeReconciler`.
 - `FieldModeSwitch` turns a queryable field back to random values.
+- Documentation: a page on queryable fields with an animation, and the sample application with a
+  queryable e-mail address, a unique index and keyset paging.
 - `KeyChangeInProgressException` (writing a queryable field while its data key is replaced) and
   `QueryableFieldNotReadyException` (searching a field that is not confirmed).
 - `MigrationReport` counts `stray` values: values in the wrong form in a confirmed field.
@@ -114,6 +118,7 @@ First stable release. Value format 1 and the documents in `openfle_keys` are fro
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
 
-[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Ahmadre/openfle/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Ahmadre/openfle/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ahmadre/openfle/releases/tag/v1.0.0
