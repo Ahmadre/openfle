@@ -39,6 +39,15 @@ public class OpenFleProperties {
     /** Collection that holds the wrapped data keys. */
     private String keyCollection = "openfle_keys";
 
+    /** Collection that holds the register of field modes: which fields are written searchable. */
+    private String fieldsCollection = "openfle_fields";
+
+    /**
+     * Whether the application completes the change of a field to searchable values by itself: it runs the migration
+     * once every instance has seen the change. Only with migrate-on-startup.
+     */
+    private boolean completeModeChanges = true;
+
     /** How long unwrapped data keys stay in memory. */
     private Duration keyCacheTtl = Duration.ofMinutes(5);
 
@@ -107,6 +116,22 @@ public class OpenFleProperties {
 
     public void setPlaintextRead(PlaintextRead plaintextRead) {
         this.plaintextRead = plaintextRead;
+    }
+
+    public String getFieldsCollection() {
+        return fieldsCollection;
+    }
+
+    public void setFieldsCollection(String fieldsCollection) {
+        this.fieldsCollection = fieldsCollection;
+    }
+
+    public boolean isCompleteModeChanges() {
+        return completeModeChanges;
+    }
+
+    public void setCompleteModeChanges(boolean completeModeChanges) {
+        this.completeModeChanges = completeModeChanges;
     }
 
     public boolean isMigrateOnStartup() {
@@ -271,7 +296,8 @@ public class OpenFleProperties {
     public String toString() {
         return "OpenFleProperties[masterKeys=" + masterKeys.stream().map(MasterKey::toString)
                 .collect(Collectors.joining(", ", "[", "]")) + ", activeMasterKey=" + activeMasterKey
-                + ", keyCollection=" + keyCollection + ", keyCacheTtl=" + keyCacheTtl + ", plaintextRead="
+                + ", keyCollection=" + keyCollection + ", fieldsCollection=" + fieldsCollection
+                + ", completeModeChanges=" + completeModeChanges + ", keyCacheTtl=" + keyCacheTtl + ", plaintextRead="
                 + plaintextRead + ", migrateOnStartup=" + migrateOnStartup + ", rewrapOnStartup=" + rewrapOnStartup
                 + ", migrationBatchSize=" + migrationBatchSize + ", openbao=" + openbao + "]";
     }

@@ -5,18 +5,23 @@
 package com.ahmadre.openfle.boot;
 
 import com.ahmadre.openfle.core.FieldEncryptor;
+import com.ahmadre.openfle.core.FieldModes;
 import com.ahmadre.openfle.core.LegacyValueReader;
 import com.ahmadre.openfle.core.key.DataKeyStore;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.FieldModeStore;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.mongodb.EncryptedFieldScanner;
 import com.ahmadre.openfle.mongodb.FieldMigrator;
+import com.ahmadre.openfle.mongodb.FieldModeSwitch;
 import com.ahmadre.openfle.mongodb.KeyRotation;
+import com.ahmadre.openfle.mongodb.MongoFieldModeStore;
 import java.time.Clock;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.mongodb.MongoDatabaseFactory;
@@ -36,8 +41,36 @@ class OpenFleEncryptionConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    FieldEncryptor openFleFieldEncryptor(DataKeys dataKeys) {
-        return new FieldEncryptor(dataKeys);
+    FieldEncryptor openFleFieldEncryptor(DataKeys dataKeys, FieldModes modes) {
+        return new FieldEncryptor(dataKeys, modes);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(FieldModeStore.class)
+    MongoFieldModeStore openFleFieldModeStore(MongoDatabaseFactory databaseFactory, OpenFleProperties properties) {
+        return new MongoFieldModeStore(databaseFactory, properties.getFieldsCollection());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    FieldModes openFleFieldModes(FieldModeStore store, OpenFleProperties properties) {
+        return new FieldModes(store, properties.getKeyCacheTtl(), Clock.systemUTC(), System::nanoTime);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    FieldModeSwitch openFleFieldModeSwitch(FieldModes modes, FieldMigrator migrator) {
+        return new FieldModeSwitch(modes, migrator);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "openfle", name = "complete-mode-changes", havingValue = "true",
+            matchIfMissing = true)
+    ModeChangeCompletion openFleModeChangeCompletion(FieldModes modes, FieldMigrator migrator,
+            OpenFleProperties properties, ObjectProvider<ModeChangeCompletion.Scheduler> scheduler) {
+        return new ModeChangeCompletion(modes, migrator, Clock.systemUTC(), properties.getKeyCacheTtl(),
+                scheduler.getIfAvailable());
     }
 
     @Bean
