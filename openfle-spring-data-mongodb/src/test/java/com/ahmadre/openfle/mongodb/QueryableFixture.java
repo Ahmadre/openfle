@@ -11,6 +11,7 @@ import com.ahmadre.openfle.core.FieldEncryptor;
 import com.ahmadre.openfle.core.FieldModes;
 import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.mongodb.support.MongoContainer;
 import com.ahmadre.openfle.mongodb.support.TestTime;
@@ -35,6 +36,7 @@ final class QueryableFixture {
     static final Duration TTL = Duration.ofMinutes(5);
     static final FieldContext RANDOM = new FieldContext("person.email", "default");
     static final FieldContext QUERYABLE = new FieldContext("person.email", "default", true);
+    static final KeyEncryptor MASTER = new LocalKeyEncryptor(Map.of("m", new byte[32]), "m");
 
     final TestTime time = new TestTime();
     final MongoDatabaseFactory factory = MongoContainer.freshDatabase();
@@ -43,18 +45,56 @@ final class QueryableFixture {
 
     /** One application instance. */
     final class Instance {
-        final DataKeys keys = new DataKeys(keyStore, new LocalKeyEncryptor(Map.of("m", new byte[32]), "m"), TTL,
-                time.clock, Set.of(), time.nanoTime);
-        final FieldEncryptor encryptor = new FieldEncryptor(keys, new FieldModes(register, TTL, time.clock,
-                time.nanoTime));
+        final DataKeys keys;
+        final FieldEncryptor encryptor;
         final List<EncryptedFieldLocation> locations;
 
         Instance(Class<?>... types) {
+            this(MASTER, types);
+        }
+
+        Instance(KeyEncryptor master, Class<?>... types) {
+            keys = new DataKeys(keyStore, master, TTL, time.clock, Set.of(), time.nanoTime);
+            encryptor = new FieldEncryptor(keys, new FieldModes(register, TTL, time.clock, time.nanoTime));
             locations = new EncryptedFieldScanner().scan(EncryptedFieldScannerTest.context(types));
         }
 
         FieldContext context() {
             return locations.get(0).context();
+        }
+
+        FieldContext context(String name) {
+            return locations.stream().map(EncryptedFieldLocation::context).filter(c -> c.name().equals(name))
+                    .findFirst().orElseThrow();
+        }
+
+        KeyRotation rotation() {
+            return new KeyRotation(keys, migrator());
+        }
+
+        FieldModeSwitch modeSwitch() {
+            return new FieldModeSwitch(encryptor.modes(), migrator());
+        }
+
+        /** Inserts a document with each named field encrypted as this instance writes it. */
+        void insert(String collection, String id, Map<String, String> fields) {
+            Document document = new Document("_id", id);
+            fields.forEach((field, value) -> document.append(field.substring(field.indexOf('.') + 1),
+                    new Binary(Envelope.BSON_SUBTYPE, encryptor.encrypt(value, context(field)))));
+            collection(collection).insertOne(document);
+        }
+
+        String read(String collection, String id, String field) {
+            byte[] stored = collection(collection).find(eq("_id", id)).first()
+                    .get(field.substring(field.indexOf('.') + 1), Binary.class).getData();
+            return encryptor.decryptString(stored, context(field));
+        }
+
+        List<String> search(String collection, String field, String value) {
+            byte[] search = encryptor.searchValue(value, context(field));
+            return collection(collection).find(eq(field.substring(field.indexOf('.') + 1),
+                    new Binary(Envelope.BSON_SUBTYPE, search)))
+                    .map(d -> d.getString("_id")).into(new ArrayList<>()).stream().sorted().toList();
         }
 
         List<FieldModeReconciler.Mismatch> start() {
@@ -89,6 +129,9 @@ final class QueryableFixture {
     List<String> algorithms(String collection) {
         List<String> found = new ArrayList<>();
         for (Document document : collection(collection).find().sort(new Document("_id", 1))) {
+            if (!(document.get("email") instanceof Binary)) {
+                continue;
+            }
             byte[] stored = document.get("email", Binary.class).getData();
             found.add(document.getString("_id") + "="
                     + HexFormat.of().toHexDigits(Envelope.parse(stored).algorithm().code()));
@@ -112,6 +155,29 @@ final class QueryableFixture {
 
         @EncryptedField(value = "person.email", queryable = true)
         String email;
+    }
+
+    /** @return the id of the data key of each document's email, in {@code _id} order */
+    List<java.util.UUID> keyIds(String collection) {
+        List<java.util.UUID> found = new ArrayList<>();
+        for (Document document : collection(collection).find().sort(new Document("_id", 1))) {
+            found.add(Envelope.parse(document.get("email", Binary.class).getData()).keyId());
+        }
+        return found;
+    }
+
+    @org.springframework.data.mongodb.core.mapping.Document("members")
+    static class Member {
+        @Id
+        String id;
+
+        @EncryptedField(value = "member.email", queryable = true)
+        String email;
+
+        @EncryptedField(value = "member.status", queryable = true)
+        String status;
+
+        String nickname;
     }
 
     @org.springframework.data.mongodb.core.mapping.Document("guests")

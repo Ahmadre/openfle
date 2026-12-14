@@ -447,6 +447,17 @@ class DataKeysTest {
     }
 
     @Test
+    void isChanging_afterDeletingTheOldKeyOnThisInstance_isFalseAtOnce() {
+        UUID old = keys.active("default/det").id();
+        keys.rotate("default/det");
+        assertThat(keys.isChanging("default/det")).isTrue();
+
+        assertThat(keys.delete(old)).isTrue();
+
+        assertThat(keys.isChanging("default/det")).isFalse();
+    }
+
+    @Test
     void isChanging_afterRotationElsewhere_isTrueAfterTheCacheTime() {
         keys.active("default/det");
         keysWith("old").rotate("default/det");
@@ -459,11 +470,11 @@ class DataKeysTest {
     }
 
     @Test
-    void isChanging_afterTheOldKeyIsDeleted_isFalseAfterTheCacheTime() {
+    void isChanging_afterTheOldKeyIsDeletedElsewhere_isFalseAfterTheCacheTime() {
         UUID old = keys.active("default/det").id();
         keys.rotate("default/det");
         assertThat(keys.isChanging("default/det")).isTrue();
-        assertThat(keys.delete(old)).isTrue();
+        assertThat(keysWith("old").delete(old)).isTrue();
 
         assertThat(keys.isChanging("default/det")).isTrue();
         clock.advance(TTL.plusSeconds(1));

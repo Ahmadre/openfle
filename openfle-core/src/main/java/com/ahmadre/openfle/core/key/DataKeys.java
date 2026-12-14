@@ -280,7 +280,9 @@ public final class DataKeys {
     }
 
     /**
-     * Deletes a key that is no longer active. Every value it encrypted becomes unreadable for good.
+     * Deletes a key that is no longer active. Every value it encrypted becomes unreadable for good. This instance
+     * reads the active keys again at their next use, so {@link #isChanging(String)} reflects the deletion here at once
+     * and on other instances within {@code cacheTtl}.
      *
      * @param id the key id
      * @return {@code false} if there is no such key or it is still active
@@ -290,6 +292,7 @@ public final class DataKeys {
         boolean deleted = store.delete(id);
         if (deleted) {
             byId.remove(id);
+            activeByScope.clear();
         }
         return deleted;
     }

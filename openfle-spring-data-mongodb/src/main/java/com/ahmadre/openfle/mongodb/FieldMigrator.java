@@ -132,6 +132,11 @@ public final class FieldMigrator {
         this.locations = List.copyOf(locations);
     }
 
+    /** @return the encrypted fields this migrator works on */
+    List<EncryptedFieldLocation> locations() {
+        return locations;
+    }
+
     /** Test hook, called before each write with collection and document id. */
     void beforeWrite(BiConsumer<String, BsonValue> hook) {
         this.beforeWrite = Objects.requireNonNull(hook, "hook");
