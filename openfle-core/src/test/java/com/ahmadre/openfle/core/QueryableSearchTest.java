@@ -111,4 +111,43 @@ class QueryableSearchTest {
         assertThat(plain.encrypt("x", new FieldContext("customer.note", "default", true))[3]).isEqualTo((byte) 1);
         assertThat(plain.encrypt("x", EMAIL)[3]).isEqualTo((byte) 2);
     }
+
+    @Test
+    void confirmSearchable_usesTheActiveKeyOfTheQueryableScope() {
+        modes.declare(EMAIL, Set.of("members:email"));
+
+        assertThat(encryptor.isSearchable(EMAIL)).isFalse();
+        assertThat(encryptor.confirmSearchable(EMAIL)).isTrue();
+        assertThat(encryptor.isSearchable(EMAIL)).isTrue();
+        assertThat(modes.state(EMAIL).confirmedKey()).isEqualTo(keys.active("default/det").id());
+    }
+
+    @Test
+    void isConfirmedAt_namesTheConfirmedPlacesUnderTheActiveKey() {
+        declareAndConfirm(Set.of("members:email"));
+
+        assertThat(encryptor.isConfirmedAt(EMAIL, "members:email")).isTrue();
+        assertThat(encryptor.isConfirmedAt(EMAIL, "guests:email")).isFalse();
+        keys.rotate(EMAIL.dataKeyScope());
+        assertThat(encryptor.isConfirmedAt(EMAIL, "members:email")).isFalse();
+    }
+
+    @Test
+    void isSearchable_isFalseWhileTheKeyChanges() {
+        declareAndConfirm(Set.of("members:email"));
+        keys.rotate(EMAIL.dataKeyScope());
+        time.advance(TTL.plus(TTL).plusSeconds(1));
+        encryptor.confirmSearchable(EMAIL);
+
+        assertThat(encryptor.isSearchable(EMAIL)).isFalse();
+    }
+
+    @Test
+    void confirmSearchable_ofARandomField_isRefused() {
+        var note = new FieldContext("customer.note", "default");
+        modes.declare(note, Set.of("members:note"));
+
+        assertThat(encryptor.confirmSearchable(note)).isFalse();
+        assertThat(encryptor.isConfirmedAt(note, "members:note")).isFalse();
+    }
 }

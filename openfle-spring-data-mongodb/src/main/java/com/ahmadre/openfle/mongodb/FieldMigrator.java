@@ -14,6 +14,8 @@ import com.ahmadre.openfle.core.FieldEncryptor;
 import com.ahmadre.openfle.core.LegacyValueReader;
 import com.ahmadre.openfle.core.format.Envelope;
 import com.mongodb.client.MongoCollection;
+import com.mongodb.ErrorCategory;
+import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoCursor;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.Projections;
@@ -24,7 +26,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -53,6 +57,12 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
  * value counts as skipped. A run touches only values not yet in their target state, so it can be repeated at any
  * time and by several instances at once. It never changes a value it could not read. The log line holds only field
  * names and counts.
+ *
+ * <p>For queryable fields a run first declares every field in the register of field modes, so that it works in the
+ * mode the register names. A value whose write a unique index refuses, because another document holds the same value
+ * in searchable form, stays as it is and counts as failed. A run without failed and without skipped values for a
+ * field confirms its places as searchable. Values found not current in a place that was already confirmed count as
+ * stray as well: they come from an instance that does not follow the register.
  */
 public final class FieldMigrator {
 
@@ -63,10 +73,13 @@ public final class FieldMigrator {
     private static final int SKIPPED = 3;
     private static final int FAILED = 4;
     private static final int REFUSED = 5;
+    private static final int STRAY = 6;
+    private static final int SLOTS = 7;
 
     private final MongoDatabaseFactory databaseFactory;
     private final Map<String, Map<String, List<EncryptedFieldLocation>>> byCollectionAndTop;
     private final List<String> fieldNames;
+    private final List<EncryptedFieldLocation> locations;
     private final FieldEncryptor encryptor;
     private final List<LegacyValueReader> legacyReaders;
     private final int batchSize;
@@ -116,6 +129,7 @@ public final class FieldMigrator {
         }
         this.byCollectionAndTop = grouped;
         this.fieldNames = locations.stream().map(l -> l.context().name()).distinct().sorted().toList();
+        this.locations = List.copyOf(locations);
     }
 
     /** Test hook, called before each write with collection and document id. */
@@ -126,12 +140,32 @@ public final class FieldMigrator {
     /** @return what this run did */
     public MigrationReport run() {
         Map<String, long[]> counts = new TreeMap<>();
-        fieldNames.forEach(name -> counts.put(name, new long[6]));
-        byCollectionAndTop.forEach((collection, byTop) -> migrate(collection, byTop, counts));
+        fieldNames.forEach(name -> counts.put(name, new long[SLOTS]));
+        Set<String> confirmedBefore = new TreeSet<>();
+        for (EncryptedFieldLocation location : locations) {
+            String place = FieldModeReconciler.place(location);
+            encryptor.modes().declare(location.context(), Set.of(place));
+            if (encryptor.isConfirmedAt(location.context(), place)) {
+                confirmedBefore.add(place);
+            }
+        }
+        byCollectionAndTop.forEach((collection, byTop) -> migrate(collection, byTop, counts, confirmedBefore));
         var report = new MigrationReport(counts.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
                 e -> new MigrationReport.Counts(e.getValue()[ENCRYPTED], e.getValue()[CONVERTED],
-                        e.getValue()[REENCRYPTED], e.getValue()[SKIPPED], e.getValue()[FAILED]))));
+                        e.getValue()[REENCRYPTED], e.getValue()[SKIPPED], e.getValue()[FAILED],
+                        e.getValue()[STRAY]))));
         LOG.info("OpenFLE migration: " + report);
+        String stray = counts.entrySet().stream()
+                .filter(e -> e.getValue()[STRAY] > 0)
+                .map(e -> e.getKey() + "=" + e.getValue()[STRAY])
+                .collect(Collectors.joining(", "));
+        if (!stray.isEmpty()) {
+            LOG.warn("OpenFLE migration: stray values in queryable fields that were confirmed as searchable: " + stray
+                    + ". They were not in searchable form, so a search could miss them until now. Check that every"
+                    + " instance writing these fields runs a version of OpenFLE that follows the register of field"
+                    + " modes.");
+        }
+        confirmClean(counts);
         String refused = counts.entrySet().stream()
                 .filter(e -> e.getValue()[REFUSED] > 0)
                 .map(e -> e.getKey() + "=" + e.getValue()[REFUSED])
@@ -143,6 +177,17 @@ public final class FieldMigrator {
                     + " check where they come from.");
         }
         return report;
+    }
+
+    private void confirmClean(Map<String, long[]> counts) {
+        Set<String> done = new TreeSet<>();
+        for (EncryptedFieldLocation location : locations) {
+            long[] c = counts.get(location.context().name());
+            if (location.context().queryable() && c[FAILED] == 0 && c[SKIPPED] == 0
+                    && done.add(location.context().keyScope() + "/" + location.context().name())) {
+                encryptor.confirmSearchable(location.context());
+            }
+        }
     }
 
     /** @return how many plaintext values the encrypted fields still hold */
@@ -210,7 +255,7 @@ public final class FieldMigrator {
     }
 
     private void migrate(String collectionName, Map<String, List<EncryptedFieldLocation>> byTop,
-            Map<String, long[]> counts) {
+            Map<String, long[]> counts, Set<String> confirmedBefore) {
         MongoCollection<BsonDocument> collection = collection(collectionName);
         try (MongoCursor<BsonDocument> cursor = documents(collection, byTop)) {
             while (cursor.hasNext()) {
@@ -225,14 +270,35 @@ public final class FieldMigrator {
                     BsonValue updated = original;
                     for (EncryptedFieldLocation location : locations) {
                         updated = transform(updated, rest(location), 0, location, tally);
+                        if (confirmedBefore.contains(FieldModeReconciler.place(location))) {
+                            long[] t = tally.get(location.context().name());
+                            if (t != null) {
+                                t[STRAY] = t[ENCRYPTED] + t[CONVERTED] + t[REENCRYPTED] + t[FAILED];
+                            }
+                        }
                     }
                     if (updated != original) {
                         beforeWrite.accept(collectionName, id);
-                        boolean written = collection.updateOne(and(eq("_id", id), eq(top, original)),
-                                Updates.set(top, updated)).getMatchedCount() == 1;
-                        if (!written) {
+                        int moveTo = -1;
+                        try {
+                            if (collection.updateOne(and(eq("_id", id), eq(top, original)),
+                                    Updates.set(top, updated)).getMatchedCount() != 1) {
+                                moveTo = SKIPPED;
+                            }
+                        } catch (MongoWriteException e) {
+                            if (ErrorCategory.fromErrorCode(e.getCode()) != ErrorCategory.DUPLICATE_KEY) {
+                                throw e;
+                            }
+                            moveTo = FAILED;
+                            LOG.warn("OpenFLE migration: a unique index refused the value of "
+                                    + String.join(", ", tally.keySet()) + " in " + collectionName + " (_id "
+                                    + describe(id) + "); another document holds the same value. The value stays as"
+                                    + " it is and counts as failed.");
+                        }
+                        if (moveTo >= 0) {
+                            int target = moveTo;
                             tally.values().forEach(t -> {
-                                t[SKIPPED] += t[ENCRYPTED] + t[CONVERTED] + t[REENCRYPTED];
+                                t[target] += t[ENCRYPTED] + t[CONVERTED] + t[REENCRYPTED];
                                 t[ENCRYPTED] = 0;
                                 t[CONVERTED] = 0;
                                 t[REENCRYPTED] = 0;
@@ -291,16 +357,14 @@ public final class FieldMigrator {
     }
 
     private BsonValue leaf(BsonValue value, EncryptedFieldLocation location, Map<String, long[]> tally) {
-        long[] t = tally.computeIfAbsent(location.context().name(), name -> new long[6]);
+        long[] t = tally.computeIfAbsent(location.context().name(), name -> new long[SLOTS]);
         if (isFormat1(value)) {
             byte[] stored = value.asBinary().getData();
             try {
                 if (encryptor.isCurrent(stored, location.context())) {
                     return value;
                 }
-                byte[] fresh = location.javaType() == String.class
-                        ? encryptor.encrypt(encryptor.decryptString(stored, location.context()), location.context())
-                        : encryptor.encrypt(encryptor.decryptBytes(stored, location.context()), location.context());
+                byte[] fresh = encryptor.reencrypt(stored, location.context());
                 t[REENCRYPTED]++;
                 return new BsonBinary(Envelope.BSON_SUBTYPE, fresh);
             } catch (FieldEncryptionException e) {
@@ -377,6 +441,11 @@ public final class FieldMigrator {
             return new Binary(value.asBinary().getType(), value.asBinary().getData());
         }
         return null;
+    }
+
+    /** The id of a document for the log: its type and, for an ObjectId, its value, never field content. */
+    private static String describe(BsonValue id) {
+        return id.isObjectId() ? id.asObjectId().getValue().toHexString() : id.getBsonType().name().toLowerCase();
     }
 
     private static boolean isFormat1(BsonValue value) {

@@ -10,6 +10,7 @@ import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.core.format.MalformedEnvelopeException;
 import com.ahmadre.openfle.core.format.ValueType;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.FieldModeStore;
 import com.ahmadre.openfle.core.key.InMemoryFieldModeStore;
 import com.ahmadre.openfle.core.key.KeyChangeInProgressException;
 import java.nio.ByteBuffer;
@@ -165,6 +166,53 @@ public final class FieldEncryptor {
         Objects.requireNonNull(value, "value");
         checkSearchable(context);
         return seal(ValueType.BYTES, value, context);
+    }
+
+    /**
+     * Records in the register that every value of this application's places of the field is searchable under the
+     * active key of its queryable scope. Call it only after a migration run without failed and without skipped values
+     * for the field; see {@link FieldModes#confirmSearchable(FieldContext, UUID)} for when it is refused.
+     *
+     * @param context the field
+     * @return whether the register recorded the confirmation
+     */
+    public boolean confirmSearchable(FieldContext context) {
+        Objects.requireNonNull(context, "context");
+        if (!modes.state(context).deterministic()) {
+            return false;
+        }
+        return modes.confirmSearchable(context, keys.active(queryable(context).dataKeyScope()).id());
+    }
+
+    /**
+     * @param context the field, configured queryable
+     * @return whether {@link #searchValue(String, FieldContext)} would give a value now instead of refusing
+     */
+    public boolean isSearchable(FieldContext context) {
+        Objects.requireNonNull(context, "context");
+        String scope = context.dataKeyScope();
+        return context.queryable() && modes.isSearchable(context, keys.active(scope).id()) && !keys.isChanging(scope);
+    }
+
+    /**
+     * @param context the field
+     * @param place a place of the field, {@code <collection>:<path>}
+     * @return whether the register confirms the place as searchable under the active key, and that key is not being
+     *     replaced: every value there should then be current
+     */
+    public boolean isConfirmedAt(FieldContext context, String place) {
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(place, "place");
+        FieldModeStore.FieldState state = modes.state(context);
+        if (state.phase() != FieldModeStore.Phase.QUERYABLE || !state.places().contains(place)) {
+            return false;
+        }
+        String scope = queryable(context).dataKeyScope();
+        return keys.active(scope).id().equals(state.confirmedKey()) && !keys.isChanging(scope);
+    }
+
+    private static FieldContext queryable(FieldContext context) {
+        return context.queryable() ? context : new FieldContext(context.name(), context.keyScope(), true);
     }
 
     /**
