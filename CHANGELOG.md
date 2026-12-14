@@ -6,6 +6,22 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-14
+
+### Added
+
+- `FieldEncryptor.mayMoveToActiveKey(FieldContext)`.
+
+### Fixed
+
+- A migration run while the data key of queryable fields is being replaced leaves their values
+  under the old key and counts them as `skipped`, until the moment `beginQueryableRekey` returned.
+  Before, a run in that time, such as the one at the start of an instance, moved them to the new
+  key while other instances could still search with the old one and missed them.
+  `finishQueryableRekey` moves them as before.
+- The guide to queryable fields says that a field stored in plaintext before cannot be made
+  encrypted and queryable while an instance without the annotation still runs.
+
 ## [1.2.0] - 2026-12-14
 
 Adds queryable fields: equality queries on encrypted fields. Run every instance on 1.2.0 before
@@ -118,7 +134,8 @@ First stable release. Value format 1 and the documents in `openfle_keys` are fro
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
 
-[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/Ahmadre/openfle/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Ahmadre/openfle/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Ahmadre/openfle/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/Ahmadre/openfle/releases/tag/v1.0.0

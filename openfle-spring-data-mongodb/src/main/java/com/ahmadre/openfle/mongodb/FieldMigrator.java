@@ -59,6 +59,9 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
  * time and by several instances at once. It never changes a value it could not read. The log line holds only field
  * names and counts.
  *
+ * <p>While the data key of queryable fields is being replaced, a run leaves their values under the old key and counts
+ * them as skipped, until the moment {@code beginQueryableRekey} returned; {@code finishQueryableRekey} moves them.
+ *
  * <p>For queryable fields a run first declares every field in the register of field modes, so that it works in the
  * mode the register names. A value whose write a unique index refuses, because another document holds the same value
  * in searchable form, stays as it is and counts as failed. A run without failed and without skipped values for a
@@ -369,6 +372,10 @@ public final class FieldMigrator {
             byte[] stored = value.asBinary().getData();
             try {
                 if (encryptor.isCurrent(stored, location.context())) {
+                    return value;
+                }
+                if (!encryptor.mayMoveToActiveKey(location.context())) {
+                    t[SKIPPED]++;
                     return value;
                 }
                 byte[] fresh = encryptor.reencrypt(stored, location.context());

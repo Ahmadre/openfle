@@ -209,8 +209,8 @@ after that the data key is in the key cache for `openfle.key-cache-ttl`. OpenFLE
 goes along as `associated_data`, so a wrapped data key opens only for its own id and key scope.
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.2.0")
-implementation("com.ahmadre.openfle:openfle-openbao:1.2.0")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.2.1")
+implementation("com.ahmadre.openfle:openfle-openbao:1.2.1")
 ```
 
 The module itself needs no Spring; `OpenBaoKeyEncryptor` and `OpenBaoClient` can be used on their

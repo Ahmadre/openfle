@@ -217,6 +217,11 @@ field. The log names the field and the document, never the value. A run that fin
 wrong form in a field that was already confirmed counts them as `stray` and logs a warning: they
 come from an instance that does not follow the register, such as one still on 1.1.
 
+A field that was stored in plaintext before, without `@EncryptedField`, is a different case. No
+instance of the version without the annotation may run beside the new one, not even for a moment:
+it does not know the register, writes plaintext and does not find the values already encrypted.
+Replace all instances at once, or stop the old ones before the first new one starts.
+
 ## Turning a field back to random values
 
 1. Remove `queryable = true` and every search on the field from the code and roll that out. The
@@ -256,6 +261,9 @@ The timeline with the default cache time of five minutes:
 | by 5:00 | Every instance has seen the new key and refuses writes (`KeyChangeInProgressException`) and searches (`QueryableFieldNotReadyException`). Reading works. |
 | after 10:00 | `finishQueryableRekey("default")` moves every value to the new key, confirms the fields and deletes the old key. Before 10:00 it fails with `IllegalStateException`. |
 | by 15:00 | Every instance writes and searches again. |
+
+A migration run in between, such as the one at the start of an instance, leaves the values of
+these fields under the old key and counts them as `skipped`. `finishQueryableRekey` moves them.
 
 The old key is deleted only after a run without failed or skipped values, and only once no value
 in any collection of the database uses it. If another application keeps values under the old key,
