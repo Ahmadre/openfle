@@ -10,6 +10,7 @@ import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.core.format.MalformedEnvelopeException;
 import com.ahmadre.openfle.core.format.ValueType;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.InMemoryFieldModeStore;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -25,7 +26,11 @@ import java.util.function.Supplier;
  * Encrypts and decrypts single field values in format 1. The field name is bound into every value: a value copied
  * into a field with another name does not decrypt. A queryable field ({@link FieldContext#queryable()}) is encrypted
  * with algorithm {@code 0x02} under the data keys of {@link FieldContext#dataKeyScope()}, so the same value gives the
- * same bytes; every field reads values of both algorithms. Thread-safe.
+ * same bytes; every field reads values of both algorithms.
+ *
+ * <p>Whether a field is written in the searchable form is decided by the register of field modes
+ * ({@link FieldModes}), not by the context alone: every instance follows the register, so values written by an
+ * instance with another configuration are still found. Thread-safe.
  *
  * <p>A failed check gives the same message for a wrong field, a changed value and a wrong key. Messages name the
  * field and the key id, never a value.
@@ -35,10 +40,11 @@ public final class FieldEncryptor {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final DataKeys keys;
+    private final FieldModes modes;
     private final Supplier<byte[]> nonceSource;
 
     /**
-     * Creates the encryptor.
+     * Creates the encryptor with a register of field modes in memory, for a single instance.
      *
      * @param keys the data keys
      */
@@ -46,14 +52,30 @@ public final class FieldEncryptor {
         this(keys, FieldEncryptor::randomNonce);
     }
 
+    /**
+     * Creates the encryptor.
+     *
+     * @param keys the data keys
+     * @param modes this instance's view of the shared register of field modes
+     */
+    public FieldEncryptor(DataKeys keys, FieldModes modes) {
+        this(keys, modes, FieldEncryptor::randomNonce);
+    }
+
     /** For fixed test vectors only. */
     FieldEncryptor(DataKeys keys, Supplier<byte[]> nonceSource) {
+        this(keys, new FieldModes(new InMemoryFieldModeStore(), keys.cacheTtl(), keys.clock(), System::nanoTime),
+                nonceSource);
+    }
+
+    private FieldEncryptor(DataKeys keys, FieldModes modes, Supplier<byte[]> nonceSource) {
         this.keys = Objects.requireNonNull(keys, "keys");
+        this.modes = Objects.requireNonNull(modes, "modes");
         this.nonceSource = Objects.requireNonNull(nonceSource, "nonceSource");
     }
 
     /**
-     * Encrypts text.
+     * Encrypts text in the mode the register of field modes names for the field.
      *
      * @param value the text
      * @param context the field
@@ -63,16 +85,11 @@ public final class FieldEncryptor {
     public byte[] encrypt(String value, FieldContext context) {
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(context, "context");
-        byte[] plaintext = utf8(value, context);
-        try {
-            return seal(ValueType.STRING, plaintext, context);
-        } finally {
-            Arrays.fill(plaintext, (byte) 0);
-        }
+        return sealText(value, modes.effective(context));
     }
 
     /**
-     * Encrypts bytes.
+     * Encrypts bytes in the mode the register of field modes names for the field.
      *
      * @param value the bytes
      * @param context the field
@@ -81,7 +98,63 @@ public final class FieldEncryptor {
     public byte[] encrypt(byte[] value, FieldContext context) {
         Objects.requireNonNull(value, "value");
         Objects.requireNonNull(context, "context");
+        return seal(ValueType.BYTES, value, modes.effective(context));
+    }
+
+    /**
+     * The value to search a queryable field for: byte for byte the stored value of the same text in that field.
+     *
+     * @param value the text to search for
+     * @param context the field, configured queryable
+     * @return the search value
+     * @throws IllegalArgumentException if the field is not configured queryable
+     * @throws QueryableFieldNotReadyException if a search could miss values (see {@link FieldModes#isSearchable})
+     */
+    public byte[] searchValue(String value, FieldContext context) {
+        Objects.requireNonNull(value, "value");
+        checkSearchable(context);
+        return sealText(value, context);
+    }
+
+    /**
+     * The value to search a queryable field for: byte for byte the stored value of the same bytes in that field.
+     *
+     * @param value the bytes to search for
+     * @param context the field, configured queryable
+     * @return the search value
+     * @throws IllegalArgumentException if the field is not configured queryable
+     * @throws QueryableFieldNotReadyException if a search could miss values (see {@link FieldModes#isSearchable})
+     */
+    public byte[] searchValue(byte[] value, FieldContext context) {
+        Objects.requireNonNull(value, "value");
+        checkSearchable(context);
         return seal(ValueType.BYTES, value, context);
+    }
+
+    /**
+     * @return this instance's view of the register of field modes
+     */
+    public FieldModes modes() {
+        return modes;
+    }
+
+    private void checkSearchable(FieldContext context) {
+        Objects.requireNonNull(context, "context");
+        if (!context.queryable()) {
+            throw new IllegalArgumentException("Field " + context.name() + " is not queryable");
+        }
+        if (!modes.isSearchable(context, keys.active(context.dataKeyScope()).id())) {
+            throw new QueryableFieldNotReadyException(context.name());
+        }
+    }
+
+    private byte[] sealText(String value, FieldContext context) {
+        byte[] plaintext = utf8(value, context);
+        try {
+            return seal(ValueType.STRING, plaintext, context);
+        } finally {
+            Arrays.fill(plaintext, (byte) 0);
+        }
     }
 
     /**
@@ -126,11 +199,12 @@ public final class FieldEncryptor {
     /**
      * @param stored a value in format 1
      * @param context the field
-     * @return whether the value uses the field's algorithm (deterministic for a queryable field, random otherwise)
-     *     and the active data key of {@link FieldContext#dataKeyScope()}
+     * @return whether the value uses the algorithm of the field's mode in the register (deterministic or random)
+     *     and the active data key of that mode's scope
      */
     public boolean isCurrent(byte[] stored, FieldContext context) {
         Objects.requireNonNull(context, "context");
+        context = modes.effective(context);
         Envelope envelope = Envelope.parse(stored);
         return envelope.algorithm() == algorithmOf(context)
                 && envelope.keyId().equals(keys.active(context.dataKeyScope()).id());

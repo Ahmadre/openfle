@@ -240,6 +240,9 @@ class FieldEncryptorTest {
     private static final FieldContext Q = new FieldContext("customer.email", "default", true);
     private static final FieldContext R = new FieldContext("customer.email", "default");
 
+    /** An instance with its own register of field modes, where customer.email stays random. */
+    private final FieldEncryptor randomOnly = new FieldEncryptor(keys);
+
     @Test
     void fieldContext_twoArgumentConstructor_isNotQueryable() {
         assertThat(R.queryable()).isFalse();
@@ -285,7 +288,7 @@ class FieldEncryptorTest {
 
     @Test
     void queryable_usesItsOwnDataKeyScope() {
-        encryptor.encrypt("a", R);
+        randomOnly.encrypt("a", R);
         encryptor.encrypt("a", Q);
 
         assertThat(store.findAll()).extracting(StoredDataKey::scope).containsExactlyInAnyOrder("default", "default/det");
@@ -295,35 +298,35 @@ class FieldEncryptorTest {
     @Test
     void rotatingTheRandomScope_leavesQueryableValuesCurrent() {
         byte[] queryable = encryptor.encrypt("ann", Q);
-        byte[] random = encryptor.encrypt("ann", R);
+        byte[] random = randomOnly.encrypt("ann", R);
 
         keys.rotate("default");
 
         assertThat(encryptor.isCurrent(queryable, Q)).isTrue();
         assertThat(encryptor.encrypt("ann", Q)).isEqualTo(queryable);
-        assertThat(encryptor.isCurrent(random, R)).isFalse();
+        assertThat(randomOnly.isCurrent(random, R)).isFalse();
     }
 
     @Test
     void eachModeReadsTheOther_butIsNotCurrent() {
         byte[] queryable = encryptor.encrypt("ann", Q);
-        byte[] random = encryptor.encrypt("ann", R);
+        byte[] random = randomOnly.encrypt("ann", R);
 
-        assertThat(encryptor.decryptString(queryable, R)).isEqualTo("ann");
+        assertThat(randomOnly.decryptString(queryable, R)).isEqualTo("ann");
         assertThat(encryptor.decryptString(random, Q)).isEqualTo("ann");
-        assertThat(encryptor.isCurrent(queryable, R)).isFalse();
+        assertThat(randomOnly.isCurrent(queryable, R)).isFalse();
         assertThat(encryptor.isCurrent(random, Q)).isFalse();
         assertThat(encryptor.isCurrent(queryable, Q)).isTrue();
-        assertThat(encryptor.isCurrent(random, R)).isTrue();
+        assertThat(randomOnly.isCurrent(random, R)).isTrue();
     }
 
     @Test
     void isCurrent_ofQueryableValueWithTheRandomKeyId_isFalse() {
-        byte[] random = encryptor.encrypt("ann", R);
+        byte[] random = randomOnly.encrypt("ann", R);
         byte[] forged = random.clone();
         forged[3] = 0x02;
 
-        assertThat(encryptor.isCurrent(forged, R)).isFalse();
+        assertThat(randomOnly.isCurrent(forged, R)).isFalse();
     }
 
     @Test

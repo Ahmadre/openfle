@@ -80,6 +80,20 @@ public final class DataKeys {
     }
 
     /**
+     * @return how long unwrapped keys and the active key of a scope stay in memory
+     */
+    public Duration cacheTtl() {
+        return cacheTtl;
+    }
+
+    /**
+     * @return the time source for the times recorded in the key store
+     */
+    public Clock clock() {
+        return clock;
+    }
+
+    /**
      * Returns the active key of a scope and creates one if there is none. When another instance creates one at
      * the same time, the store keeps only one and this method returns that one.
      *
