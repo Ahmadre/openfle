@@ -6,6 +6,14 @@ writes and queries the field as usual, and OpenFLE turns the operand of each que
 form. Equal values stay visible as equal bytes in the database, so read the limits below before
 you mark a field. The examples come from [samples/boot-app](../samples/boot-app).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="images/queryable-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="images/queryable-light.png">
+    <img src="images/queryable.gif" alt="Animation: the application saves ann@example.org in the queryable field account.email. OpenFLE derives the nonce from header, field name and value with HMAC-SHA-256 and encrypts with XAES-256-GCM, algorithm 02. MongoDB stores the same bytes for a-1 and a-3, which both hold ann@example.org, and other bytes for a-2 with grace@example.com. findByEmail encrypts the operand the same way, MongoDB finds a-1 and a-3 through the unique index on email, and OpenFLE decrypts them for the application. Equal values are visible as equal bytes." width="800">
+  </picture>
+</p>
+
 ## Choose the field with care
 
 A queryable field shows more to someone who can read the database than a field with random
