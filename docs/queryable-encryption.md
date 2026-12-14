@@ -3,17 +3,8 @@
 A field marked `queryable = true` is encrypted so that the same value always gives the same stored
 bytes. MongoDB can then find it with an equality query and use an index on it. The application
 writes and queries the field as usual, and OpenFLE turns the operand of each query into the stored
-form. The examples come from [samples/boot-app](../samples/boot-app).
-
-```java
-@Document("accounts")
-public record Account(@Id String id, @EncryptedField(value = "account.email", queryable = true) String email,
-        String plan) {
-```
-
-Then create an index on the field. A new field can be searched right after the application has
-started; an existing field needs a short wait, described in
-[Making an existing field queryable](#making-an-existing-field-queryable).
+form. Equal values stay visible as equal bytes in the database, so read the limits below before
+you mark a field. The examples come from [samples/boot-app](../samples/boot-app).
 
 ## Choose the field with care
 
@@ -40,6 +31,18 @@ encryption, and filter on them after a query on another field. MongoDB gives the
 its deterministic encryption.
 
 The construction (below) is built from standard parts and has had no external review.
+
+## Mark the field
+
+```java
+@Document("accounts")
+public record Account(@Id String id, @EncryptedField(value = "account.email", queryable = true) String email,
+        String plan) {
+```
+
+Then create an index on the field ([below](#indexes-and-paging)). A new field can be searched right
+after the application has started; an existing field needs a short wait, described in
+[Making an existing field queryable](#making-an-existing-field-queryable).
 
 ## What works
 
@@ -140,9 +143,11 @@ ids, addresses, numbers. Long texts make the index as large as the data.
 
 ### Normalize values
 
-The search compares bytes, so `Ann@Example.org` and `ann@example.org` are different values.
-Normalize before storing and before searching. If the original spelling matters, keep it in a
-second field that is not queryable.
+The search compares bytes, so `Ann@Example.org` and `ann@example.org` are different values, and
+so are the two Unicode forms of `é` (one code point, or `e` with a combining accent). Normalize
+before storing and before searching: case, surrounding spaces and, for text from users, the Unicode
+form (`java.text.Normalizer` with `Form.NFC`). If the original spelling matters, keep it in a
+second field that is not queryable. The sample handles case and spaces:
 
 ```java
     public static String normalize(String email) {
@@ -268,3 +273,17 @@ with a nonce derived from the field name, the header and the plaintext instead o
 Their data keys are separate from those of random fields: the key scope of the annotation plus
 `/det`, for example `default/det`. Reading is the same for both algorithms, and every field reads
 both, whatever its annotation says.
+
+## Sources
+
+- XAES-256-GCM: [specification](https://c2sp.org/XAES-256-GCM)
+- Rogaway and Shrimpton, Deterministic Authenticated-Encryption:
+  [paper](https://www.cs.ucdavis.edu/~rogaway/papers/keywrap.pdf), and
+  [RFC 5297](https://www.rfc-editor.org/rfc/rfc5297) (AES-SIV)
+- Naveed, Kamara and Wright, Inference Attacks on Property-Preserving Encrypted Databases (CCS
+  2015): [publication](https://www.microsoft.com/en-us/research/publication/inference-attacks-property-preserving-encrypted-databases/)
+- MongoDB: [CSFLE encryption algorithms](https://www.mongodb.com/docs/manual/core/csfle/fundamentals/encryption-algorithms/),
+  [equality, sort, range guideline](https://www.mongodb.com/docs/v8.0/tutorial/equality-sort-range-guideline/),
+  [`cursor.skip()`](https://www.mongodb.com/docs/manual/reference/method/cursor.skip/),
+  [sort order of BSON types](https://www.mongodb.com/docs/manual/reference/bson-type-comparison-order/),
+  [multikey indexes](https://www.mongodb.com/docs/manual/core/index-multikey/)

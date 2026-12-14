@@ -71,6 +71,25 @@ The order matters, because old instances still write plaintext while new ones ro
 Before step 1, check your `$jsonSchema` validation: an encrypted field holds `binData`, not a
 string.
 
+## Making a field queryable, and back
+
+A field that already holds values becomes queryable in four steps:
+
+1. Run every instance on OpenFLE 1.2.0 or later. Versions 1.0 and 1.1 keep writing random values
+   and cannot read queryable ones; the library cannot enforce this step. Such an instance shows up
+   by failing with `Unknown algorithm code 2` on reading, and its values count as `stray`.
+2. Roll out `queryable = true`. The first new instance records the change in `openfle_fields`, and
+   all others follow within `openfle.key-cache-ttl`.
+3. After the wait (ten minutes with the defaults) a migration run converts the remaining values and
+   confirms the field; searches are refused until then. The starter schedules this run
+   (`openfle.complete-mode-changes`, on by default).
+4. Create a unique index only after that.
+
+The way back takes three steps: remove `queryable = true` and the searches and roll that out, call
+`FieldModeSwitch.beginSwitchToRandom(field, keyScope)`, and after the wait
+`finishSwitchToRandom(field, keyScope)`, which converts the values back.
+[Queryable fields](queryable-encryption.md#making-an-existing-field-queryable) has the details.
+
 ## Values encrypted by an earlier scheme
 
 A `LegacyValueReader` bean teaches OpenFLE to read your old format. Reads go through it, and the

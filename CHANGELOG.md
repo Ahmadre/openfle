@@ -8,8 +8,15 @@ All notable changes to this project are documented in this file. The format foll
 
 Adds queryable fields: equality queries on encrypted fields. Run every instance on 1.2.0 before
 the first field becomes queryable; versions 1.0 and 1.1 cannot read the new values and fail with
-`Unknown algorithm code 2`. The layout of value format 1 and the documents in `openfle_keys` are
-unchanged.
+`Unknown algorithm code 2`. The library cannot enforce that. The layout of value format 1 and the
+documents in `openfle_keys` are unchanged.
+
+To make an existing field queryable: run every instance on 1.2.0, roll out `queryable = true`,
+wait until the migration has confirmed the field (ten minutes with the defaults; the starter
+schedules the run), and create a unique index only after that. The way back goes through
+`FieldModeSwitch.beginSwitchToRandom` and `finishSwitchToRandom`. Applications without queryable
+fields get the collection `openfle_fields` with one entry per encrypted field and nothing else
+changes.
 
 ### Added
 
