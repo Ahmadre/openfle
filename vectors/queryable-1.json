@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "algorithm": 2,
+  "description": "Values of queryable fields: OpenFLE format 1 with algorithm 0x02 (XAES-256-GCM with a synthetic nonce). nonceKey is Kn, nonce is the first 24 bytes of HMAC-SHA-256(Kn, be32(len(AAD)) || AAD || plaintext). See docs/format-1.md. All binary fields are hex; plaintext of type string is UTF-8.",
+  "vectors": [
+    {
+      "comment": "text, the example of the design",
+      "keyScope": "default/det",
+      "dataKeyId": "00112233-4455-6677-8899-aabbccddeeff",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "customer.email",
+      "type": "string",
+      "nonceKey": "8c12ef134de648f87275777b31d6e0ccdde4078abe7f536eb1c590407a2ec5f3",
+      "nonce": "95868e36aac1c813334833988cd5fead990aa27a2c18fe5d",
+      "plaintext": "616c696365406578616d706c652e6f7267",
+      "value": "464c01020100112233445566778899aabbccddeeff95868e36aac1c813334833988cd5fead990aa27a2c18fe5d78afba23cf9bec78fcb42fbfe82e34b2a017fb179bf4fe0a055ef25563543f0e01"
+    },
+    {
+      "comment": "bytes",
+      "keyScope": "default/det",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "device.publicKey",
+      "type": "bytes",
+      "nonceKey": "8c12ef134de648f87275777b31d6e0ccdde4078abe7f536eb1c590407a2ec5f3",
+      "nonce": "d0470b55d3d741ee5e70aaebc71d450cc05d693d530000fe",
+      "plaintext": "04a1b2c3d4e5f60718293a4b5c6d7e8f",
+      "value": "464c0102028f1a3c2e5b7d4e9fa1c30d2e4f6a8b9cd0470b55d3d741ee5e70aaebc71d450cc05d693d530000fe55f5be4ef116677a6d8fce3f2f0c57c9b71a19ca22fe46baf5ec974910e5af13"
+    },
+    {
+      "comment": "empty text",
+      "keyScope": "default/det",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "member.nickname",
+      "type": "string",
+      "nonceKey": "8c12ef134de648f87275777b31d6e0ccdde4078abe7f536eb1c590407a2ec5f3",
+      "nonce": "d2d9ade5626c92648eab98e523a6d2486a01bddd030e072f",
+      "plaintext": "",
+      "value": "464c0102018f1a3c2e5b7d4e9fa1c30d2e4f6a8b9cd2d9ade5626c92648eab98e523a6d2486a01bddd030e072f910ec31921b03a50f22008dbe8de385b"
+    },
+    {
+      "comment": "empty bytes",
+      "keyScope": "default/det",
+      "dataKeyId": "8f1a3c2e-5b7d-4e9f-a1c3-0d2e4f6a8b9c",
+      "dataKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "fieldName": "member.token",
+      "type": "bytes",
+      "nonceKey": "8c12ef134de648f87275777b31d6e0ccdde4078abe7f536eb1c590407a2ec5f3",
+      "nonce": "b870d899d87e651ae72bb11ffafc16e220f7266f97d15405",
+      "plaintext": "",
+      "value": "464c0102028f1a3c2e5b7d4e9fa1c30d2e4f6a8b9cb870d899d87e651ae72bb11ffafc16e220f7266f97d15405409bc61d4a2466ac4943c1f0b082ba93"
+    },
+    {
+      "comment": "field name with several dots, characters outside the BMP",
+      "keyScope": "default/det",
+      "dataKeyId": "3d9b7c1e-0f2a-4b6c-8d5e-7a1f3c5e9b20",
+      "dataKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+      "fieldName": "org.billing.contact.name",
+      "type": "string",
+      "nonceKey": "f89151ab2dc5600b2953f26118aae0b1fc434750a72480cd64033ab715d452a4",
+      "nonce": "7eeb7b0314384c14e06775decaea2a73562e945985c41240",
+      "plaintext": "4772c3bcc39f6520f09f909d",
+      "value": "464c0102013d9b7c1e0f2a4b6c8d5e7a1f3c5e9b207eeb7b0314384c14e06775decaea2a73562e945985c41240a02f540a393d73ea756331853592848261a927aad39f05b6363ed7c0"
+    }
+  ]
+}

@@ -5,11 +5,15 @@
 package com.ahmadre.openfle.core.crypto;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ahmadre.openfle.core.AuthenticationFailedException;
 import com.ahmadre.openfle.core.Hex;
+import java.util.Arrays;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.Test;
 
 /** Vectors from https://c2sp.org/XAES-256-GCM. */
@@ -100,5 +104,72 @@ class Xaes256GcmTest {
         assertThatThrownBy(() -> aead.deriveKey(new byte[23]))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("24");
+    }
+
+    // Algorithm 0x02: synthetic nonce, vector from the queryable-encryption design (section 4.4)
+    private static final byte[] KEY_DET = Hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    private static final byte[] AAD_DET = Hex.decode("464c01020100112233445566778899aabbccddeeff637573746f6d65722e656d61696c");
+
+    @Test
+    void nonceKey_matchesTheSpecVector() {
+        assertThat(Hex.encode(new Xaes256Gcm(KEY_DET).nonceKey()))
+            .isEqualTo("8c12ef134de648f87275777b31d6e0ccdde4078abe7f536eb1c590407a2ec5f3");
+    }
+
+    @Test
+    void syntheticNonce_matchesTheSpecVector() {
+        byte[] nonce = new Xaes256Gcm(KEY_DET).syntheticNonce(AAD_DET, "alice@example.org".getBytes(UTF_8));
+        assertThat(Hex.encode(nonce)).isEqualTo("95868e36aac1c813334833988cd5fead990aa27a2c18fe5d");
+    }
+
+    @Test
+    void syntheticNonce_isStable() {
+        var aead = new Xaes256Gcm(KEY_DET);
+        byte[] p = "alice@example.org".getBytes(UTF_8);
+        assertThat(aead.syntheticNonce(AAD_DET, p)).isEqualTo(aead.syntheticNonce(AAD_DET, p))
+            .isEqualTo(new Xaes256Gcm(KEY_DET).syntheticNonce(AAD_DET, p));
+    }
+
+    @Test
+    void syntheticNonce_dependsOnAadLengthPrefix() {
+        var aead = new Xaes256Gcm(KEY_DET);
+        assertThat(aead.syntheticNonce(new byte[] {'a', 'b'}, new byte[] {'c'}))
+            .isNotEqualTo(aead.syntheticNonce(new byte[] {'a'}, new byte[] {'b', 'c'}));
+    }
+
+    @Test
+    void syntheticNonce_dependsOnKeyAadAndPlaintext() {
+        var aead = new Xaes256Gcm(KEY_DET);
+        byte[] p = "alice@example.org".getBytes(UTF_8);
+        byte[] n = aead.syntheticNonce(AAD_DET, p);
+        assertThat(n).hasSize(Xaes256Gcm.NONCE_BYTES);
+        assertThat(new Xaes256Gcm(KEY_1).syntheticNonce(AAD_DET, p)).isNotEqualTo(n);
+        byte[] otherAad = AAD_DET.clone();
+        otherAad[otherAad.length - 1] ^= 1;
+        assertThat(aead.syntheticNonce(otherAad, p)).isNotEqualTo(n);
+        assertThat(aead.syntheticNonce(AAD_DET, "alice@example.orh".getBytes(UTF_8))).isNotEqualTo(n);
+        assertThat(aead.syntheticNonce(AAD_DET, new byte[0])).hasSize(Xaes256Gcm.NONCE_BYTES);
+    }
+
+    @Test
+    void sealWithSyntheticNonce_matchesTheSpecVector() {
+        var aead = new Xaes256Gcm(KEY_DET);
+        byte[] p = "alice@example.org".getBytes(UTF_8);
+        assertThat(Hex.encode(aead.seal(aead.syntheticNonce(AAD_DET, p), p, AAD_DET)))
+            .isEqualTo("78afba23cf9bec78fcb42fbfe82e34b2a017fb179bf4fe0a055ef25563543f0e01");
+    }
+
+    @Test
+    void syntheticNonce_prefixesTheAadLengthAsFourBytesBigEndian() throws Exception {
+        var aead = new Xaes256Gcm(KEY_DET);
+        byte[] aad = new byte[0x01_02_03];
+        aad[7] = 9;
+        byte[] p = {1, 2, 3};
+        var mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(aead.nonceKey(), "HmacSHA256"));
+        mac.update(new byte[] {0x00, 0x01, 0x02, 0x03});
+        mac.update(aad);
+        byte[] expected = Arrays.copyOf(mac.doFinal(p), Xaes256Gcm.NONCE_BYTES);
+        assertThat(aead.syntheticNonce(aad, p)).isEqualTo(expected);
     }
 }

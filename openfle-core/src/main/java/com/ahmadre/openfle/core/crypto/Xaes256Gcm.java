@@ -6,10 +6,13 @@ package com.ahmadre.openfle.core.crypto;
 
 import com.ahmadre.openfle.core.AuthenticationFailedException;
 import com.ahmadre.openfle.core.FieldEncryptionException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.Objects;
 import javax.crypto.Cipher;
+import javax.crypto.Mac;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -18,6 +21,11 @@ import javax.crypto.spec.SecretKeySpec;
  * a 192-bit nonce. A subkey is derived from the key and the first 12 bytes of the nonce with the NIST SP 800-108r1
  * counter KDF on CMAC-AES-256; the last 12 bytes of the nonce are the GCM nonce. Random nonces are safe for a
  * practically unlimited number of messages under one key.
+ *
+ * <p>For algorithm {@code 0x02} the nonce is synthetic instead of random: the first 24 bytes of HMAC-SHA-256 over
+ * the length of the associated data, the associated data and the plaintext, under a nonce key {@code Kn} derived
+ * from the key with the same KDF (label {@code D}, context {@code OpenFLE-DET1}). The same plaintext with the same
+ * associated data then gives the same value; see {@link #syntheticNonce(byte[], byte[])}.
  *
  * <p>Instances are immutable and thread-safe.
  */
@@ -32,9 +40,13 @@ public final class Xaes256Gcm {
 
     private static final int BLOCK = 16;
     private static final int HALF_NONCE = 12;
+    private static final byte LABEL_XAES = 0x58; // "X"
+    private static final byte LABEL_NONCE = 0x44; // "D"
+    private static final byte[] NONCE_CONTEXT = "OpenFLE-DET1".getBytes(StandardCharsets.US_ASCII);
 
     private final SecretKeySpec key;
     private final byte[] k1;
+    private final SecretKeySpec nonceKey;
 
     /**
      * Creates the cipher for one key.
@@ -53,6 +65,40 @@ public final class Xaes256Gcm {
             k1[BLOCK - 1] ^= (byte) 0x87;
         }
         Arrays.fill(l, (byte) 0);
+        byte[] kn = kdf(LABEL_NONCE, NONCE_CONTEXT);
+        this.nonceKey = new SecretKeySpec(kn, "HmacSHA256");
+        Arrays.fill(kn, (byte) 0);
+    }
+
+    /**
+     * Synthetic nonce for algorithm {@code 0x02}: the first 24 bytes of
+     * {@code HMAC-SHA-256(Kn, be32(len(aad)) || aad || plaintext)}. Equal inputs give equal nonces, so sealing with
+     * it is deterministic; different inputs give different nonces unless HMAC-SHA-256 collides in 192 bits.
+     *
+     * @param aad the associated data the value is sealed with
+     * @param plaintext the message
+     * @return 24 bytes
+     */
+    public byte[] syntheticNonce(byte[] aad, byte[] plaintext) {
+        Objects.requireNonNull(aad, "aad");
+        Objects.requireNonNull(plaintext, "plaintext");
+        try {
+            Mac hmac = Mac.getInstance("HmacSHA256");
+            hmac.init(nonceKey);
+            hmac.update(ByteBuffer.allocate(Integer.BYTES).putInt(aad.length).array());
+            hmac.update(aad);
+            byte[] mac = hmac.doFinal(plaintext);
+            byte[] nonce = Arrays.copyOf(mac, NONCE_BYTES);
+            Arrays.fill(mac, (byte) 0);
+            return nonce;
+        } catch (GeneralSecurityException e) {
+            throw new FieldEncryptionException("HMAC-SHA-256 is not available", e);
+        }
+    }
+
+    /** Nonce key {@code Kn}. Package-private for the vector test. */
+    byte[] nonceKey() {
+        return nonceKey.getEncoded();
     }
 
     /**
@@ -92,12 +138,20 @@ public final class Xaes256Gcm {
     /** Derived AES-256-GCM key {@code Kx} for a nonce. Package-private for the vector test. */
     byte[] deriveKey(byte[] nonce) {
         checkNonce(nonce);
+        return kdf(LABEL_XAES, Arrays.copyOf(nonce, HALF_NONCE));
+    }
+
+    /**
+     * NIST SP 800-108r1 counter KDF on CMAC-AES-256 with two output blocks, as C2SP XAES-256-GCM uses it:
+     * {@code M_i = 00 i label 00 || context}, a one-block message, so CMAC is {@code AES(M_i xor K1)}.
+     */
+    private byte[] kdf(byte label, byte[] context) {
         byte[] kx = new byte[KEY_BYTES];
         for (int counter = 1; counter <= 2; counter++) {
             byte[] m = new byte[BLOCK];
             m[1] = (byte) counter;
-            m[2] = 0x58; // label "X"
-            System.arraycopy(nonce, 0, m, 4, HALF_NONCE);
+            m[2] = label;
+            System.arraycopy(context, 0, m, 4, HALF_NONCE);
             for (int i = 0; i < BLOCK; i++) {
                 m[i] ^= k1[i];
             }
