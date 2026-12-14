@@ -220,6 +220,38 @@ class QueryableStarterTest {
         assertThat(output.getAll()).contains("OpenFLE started: encrypted fields [contact.email: QUERYABLE]");
     }
 
+    /**
+     * An application with data from 1.1 has values and data keys but no register. Starting it with 1.2.0 changes no
+     * stored byte and records each field as random.
+     */
+    @Test
+    void upgradeFrom110_withoutQueryableFields_onlyAddsTheRegister() {
+        ApplicationContextRunner app = runner.withUserConfiguration(BeforeWithAccounts.class);
+        app.run(ctx -> {
+            MongoTemplate template = ctx.getBean(MongoTemplate.class);
+            template.save(new com.ahmadre.openfle.boot.querysample.before.Contact("a", ANN));
+            var account = new com.ahmadre.openfle.boot.sample.Account();
+            account.id = "x";
+            account.secret = "s3cret";
+            template.save(account);
+        });
+        var database = MongoContainer.client().getDatabase(databaseName());
+        database.getCollection("openfle_fields").drop();
+        Map<String, List<Document>> stored = Map.of(
+                "contacts", database.getCollection("contacts").find().into(new ArrayList<>()),
+                "accounts", database.getCollection("accounts").find().into(new ArrayList<>()),
+                "openfle_keys", database.getCollection("openfle_keys").find().into(new ArrayList<>()));
+
+        app.run(ctx -> assertThat(ctx).hasNotFailed());
+
+        stored.forEach((collection, documents) -> assertThat(
+                database.getCollection(collection).find().into(new ArrayList<>())).as(collection)
+                .isEqualTo(documents));
+        assertThat(database.getCollection("openfle_fields").find().into(new ArrayList<>()))
+                .extracting(entry -> entry.getString("_id") + "=" + entry.getString("phase"))
+                .containsExactlyInAnyOrder("default/contact.email=RANDOM", "default/account.secret=RANDOM");
+    }
+
     @Test
     void withoutEncryptedFields_fieldsCollectionIsNotCreated() {
         runner.run(ctx -> assertThat(ctx).hasNotFailed());
@@ -266,6 +298,12 @@ class QueryableStarterTest {
     @Configuration(proxyBeanMethods = false)
     @AutoConfigurationPackage(basePackageClasses = Contact.class)
     static class After {
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @AutoConfigurationPackage(basePackageClasses = {com.ahmadre.openfle.boot.querysample.before.Contact.class,
+            com.ahmadre.openfle.boot.sample.Account.class})
+    static class BeforeWithAccounts {
     }
 
     /** Records what the application schedules and runs it when the test says so. */

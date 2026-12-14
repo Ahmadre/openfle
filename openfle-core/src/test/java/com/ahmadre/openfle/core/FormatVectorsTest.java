@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ahmadre.openfle.core.key.DataKeys;
 import com.ahmadre.openfle.core.key.InMemoryDataKeyStore;
+import com.ahmadre.openfle.core.key.InMemoryFieldModeStore;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.core.key.StoredDataKey;
 import java.io.IOException;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -64,6 +66,38 @@ class FormatVectorsTest {
         } else {
             assertThat(Hex.encode(encryptor.encrypt(plaintext, ctx))).isEqualTo(vector.get("value"));
             assertThat(encryptor.decryptBytes(value, ctx)).isEqualTo(plaintext);
+        }
+    }
+
+    /**
+     * Values written by 1.0 and 1.1 (the vectors of format 1) are read by an encryptor that follows the register of
+     * field modes, in a field with random values and in a field that has become queryable.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("vectors")
+    void valuesWrittenBy110_areReadBy120(String comment, Map<String, String> vector) {
+        UUID id = UUID.fromString(vector.get("dataKeyId"));
+        String scope = vector.get("keyScope");
+        byte[] plaintext = Hex.decode(vector.get("plaintext"));
+        byte[] value = Hex.decode(vector.get("value"));
+        var master = new LocalKeyEncryptor(Map.of("m", MASTER), "m");
+        var store = new InMemoryDataKeyStore();
+        store.insertActive(new StoredDataKey(id, scope, StoredDataKey.State.ACTIVE, "m",
+                master.wrap(Hex.decode(vector.get("dataKey")), DataKeys.wrapAad(id, scope)), Instant.EPOCH, null));
+        var keys = new DataKeys(store, master, Duration.ofMinutes(5), Clock.systemUTC());
+        var modes = new FieldModes(new InMemoryFieldModeStore(), Duration.ofMinutes(5), Clock.systemUTC(),
+                System::nanoTime);
+        var encryptor = new FieldEncryptor(keys, modes);
+        var random = new FieldContext(vector.get("fieldName"), scope);
+        var queryable = new FieldContext(vector.get("fieldName"), scope, true);
+        modes.declare(queryable, Set.of("customers:field"));
+
+        for (FieldContext ctx : List.of(random, queryable)) {
+            if (vector.get("type").equals("string")) {
+                assertThat(encryptor.decryptString(value, ctx)).isEqualTo(new String(plaintext, StandardCharsets.UTF_8));
+            } else {
+                assertThat(encryptor.decryptBytes(value, ctx)).isEqualTo(plaintext);
+            }
         }
     }
 
