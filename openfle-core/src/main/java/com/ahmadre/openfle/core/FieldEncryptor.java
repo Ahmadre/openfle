@@ -128,6 +128,24 @@ public final class FieldEncryptor {
         }
     }
 
+    /**
+     * Whether a migration may move a stored value of the field to the active key now. Not for a queryable field
+     * whose data key is being replaced, until the moment the replacement settles: until then other instances may
+     * still search with the old key and would miss a value already moved.
+     *
+     * @param context the field
+     * @return {@code false} while the value has to stay under the key it has
+     */
+    public boolean mayMoveToActiveKey(FieldContext context) {
+        Objects.requireNonNull(context, "context");
+        FieldContext effective = modes.effective(context);
+        if (!effective.queryable()) {
+            return true;
+        }
+        String scope = effective.dataKeyScope();
+        return !keys.isChanging(scope) || !keys.clock().instant().isBefore(keys.settledAt(scope));
+    }
+
     private FieldContext writable(FieldContext context) {
         Objects.requireNonNull(context, "context");
         FieldContext effective = modes.effective(context);

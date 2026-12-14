@@ -20,7 +20,8 @@ public record MigrationReport(Map<String, Counts> byField) {
      * @param encrypted plaintext values now in format 1
      * @param converted legacy values now in format 1
      * @param reencrypted values moved from a data key that is no longer active to the active one
-     * @param skipped values left because the document changed between read and write; the next run takes them
+     * @param skipped values left because the document changed between read and write, or because the data key of a
+     *     queryable field is being replaced and has not settled yet; a later run takes them
      * @param failed values that could not be read or written back and were left unchanged
      * @param stray values found not current in a place the register had confirmed as searchable: written by an
      *     instance that does not follow the register, such as one with OpenFLE 1.1; also counted above

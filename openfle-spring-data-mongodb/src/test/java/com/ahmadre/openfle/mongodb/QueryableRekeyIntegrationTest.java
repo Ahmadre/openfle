@@ -108,6 +108,36 @@ class QueryableRekeyIntegrationTest {
     }
 
     @Test
+    void migrationDuringTheKeyChange_leavesQueryableValuesOnTheOldKeyUntilFinish() {
+        var a = fixture.new Instance(PersonQueryable.class);
+        var b = fixture.new Instance(PersonQueryable.class);
+        a.start();
+        b.start();
+        a.store("people", "p", "ann@example.org");
+        a.migrate();
+        fixture.time.advance(QueryableFixture.TTL.plusSeconds(1));
+        UUID oldKey = a.keys.active(DET).id();
+        Instant settled = b.rotation().beginQueryableRekey("default");
+
+        // a startup migration on the instance that began, before the others have seen the new key
+        assertThat(b.migrator().fieldsHeldByKeyChange()).containsExactly("person.email");
+        MigrationReport early = b.migrator().run();
+
+        assertThat(early.byField().get("person.email").reencrypted()).isZero();
+        assertThat(early.byField().get("person.email").skipped()).isEqualTo(1);
+        assertThat(fixture.keyIds("people")).containsExactly(oldKey);
+        assertThat(a.search("people", "ann@example.org")).containsExactly("p");
+
+        fixture.time.setTo(settled.plusSeconds(1));
+        MigrationReport report = b.rotation().finishQueryableRekey("default");
+
+        assertThat(report.byField().get("person.email").reencrypted()).isEqualTo(1);
+        assertThat(b.migrator().fieldsHeldByKeyChange()).isEmpty();
+        assertThat(fixture.keyIds("people")).containsExactly(b.keys.active(DET).id());
+        assertThat(fixture.keyStore.findById(oldKey)).isEmpty();
+    }
+
+    @Test
     void rekey_withAFollowerInstance() {
         var leader = fixture.new Instance(PersonQueryable.class);
         leader.start();

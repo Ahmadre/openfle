@@ -16,6 +16,7 @@ import com.ahmadre.openfle.mongodb.StartupValidator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -107,14 +108,23 @@ public final class OpenFleStartupRunner implements SmartInitializingSingleton {
                 + rewrapped + ", migration: " + (report == null ? "off" : report));
     }
 
-    /** A value written between reading and writing is skipped; a further run usually takes it. */
+    /**
+     * A value written between reading and writing is skipped; a further run usually takes it. Values a key change
+     * holds on the old key are skipped as well, and a further run would only skip them again.
+     */
     private MigrationReport migrateUntilNothingIsSkipped() {
-        MigrationReport report = migrator.get().run();
-        for (int run = 1; run < MAX_RUNS
-                && report.byField().values().stream().anyMatch(counts -> counts.skipped() > 0); run++) {
-            report = migrator.get().run();
+        FieldMigrator runner = migrator.get();
+        MigrationReport report = runner.run();
+        for (int run = 1; run < MAX_RUNS && hasSkippedOutsideAKeyChange(report, runner); run++) {
+            report = runner.run();
         }
         return report;
+    }
+
+    private static boolean hasSkippedOutsideAKeyChange(MigrationReport report, FieldMigrator runner) {
+        Set<String> held = runner.fieldsHeldByKeyChange();
+        return report.byField().entrySet().stream()
+                .anyMatch(entry -> entry.getValue().skipped() > 0 && !held.contains(entry.getKey()));
     }
 
     private static String names(List<EncryptedFieldLocation> fields, FieldModes register) {
