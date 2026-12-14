@@ -9,10 +9,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.mongodb.sample.Account;
+import com.ahmadre.openfle.mongodb.querysample.Member;
 import com.ahmadre.openfle.mongodb.sample.Patient;
 import java.util.List;
 import org.bson.BsonBinary;
 import org.bson.BsonDocument;
+import org.bson.BsonRegularExpression;
 import org.junit.jupiter.api.Test;
 
 class EncryptedFieldWriteGuardTest {
@@ -147,6 +149,54 @@ class EncryptedFieldWriteGuardTest {
             assertThatCode(() -> guard.checkUpsertFilter("accounts", doc(filter))).as(filter)
                     .doesNotThrowAnyException();
         }
+    }
+
+    @Test
+    void filter_throughAMapKey_withAnythingButAnOpenFleValue_isRefused_namingTheField_notTheValue() {
+        var members = membersGuard();
+        for (String filter : List.of("{'byKind.mobile.phone': 'plain'}", "{'byKind.mobile.phone': 42}",
+                "{'byKind.mobile.phone': {'$eq': 'plain'}}", "{'byKind.mobile.phone': {'$ne': 'plain'}}",
+                "{'byKind.mobile.phone': {'$in': [" + BIN + ", 'plain']}}",
+                "{'byKind.mobile.phone': {'$nin': ['plain']}}", "{'byKind.mobile.phone': {'$in': 'plain'}}",
+                "{'byKind.mobile.phone': {'$gt': " + BIN + "}}", "{'byKind.mobile.phone': {'$regex': 'plain'}}",
+                "{'byKind.mobile.phone': {'$not': {'$eq': 'plain'}}}",
+                "{'$or': [{'tenant': 't'}, {'byKind.mobile.phone': 'plain'}]}",
+                "{'$and': [{'byKind.mobile.phone': 'plain'}]}", "{'$nor': [{'byKind.mobile.phone': 'plain'}]}",
+                "{'byKind.mobile': {'phone': 'plain'}}", "{'byKind.mobile': {'$eq': {'phone': 'plain'}}}",
+                "{'byKind.mobile': {'$in': [{'kind': 'm', 'phone': 'plain'}]}}",
+                "{'byKind.mobile.phone.inner': 'plain'}")) {
+            assertThatThrownBy(() -> members.checkFilter("members", doc(filter))).as(filter)
+                    .isInstanceOf(EncryptedFieldNotQueryableException.class)
+                    .hasMessageContaining("contact.phone")
+                    .hasMessageNotContaining("plain");
+        }
+        assertThatThrownBy(() -> members.checkFilter("members", doc("{'byKind.mobile.phone': {'$gt': " + BIN + "}}")))
+                .hasMessageContaining("$gt");
+        assertThatThrownBy(() -> members.checkFilter("members", new BsonDocument("byKind.mobile.phone",
+                new BsonRegularExpression("plain")))).hasMessageContaining("$regex");
+    }
+
+    @Test
+    void filter_throughAMapKey_withOpenFleValuesNullAndExistence_passes_andOtherPathsAreLeftToTheConverter() {
+        var members = membersGuard();
+        for (String filter : List.of("{'byKind.mobile.phone': " + BIN + "}", "{'byKind.mobile.phone': null}",
+                "{'byKind.mobile.phone': {'$eq': " + BIN + "}}", "{'byKind.mobile.phone': {'$ne': null}}",
+                "{'byKind.mobile.phone': {'$in': [" + BIN + ", null]}}", "{'byKind.mobile.phone': {'$nin': []}}",
+                "{'byKind.mobile.phone': {'$exists': true}}", "{'byKind.mobile.phone': {'$type': 'binData'}}",
+                "{'byKind.mobile.phone': {'$not': {'$in': [" + BIN + "]}}}", "{'byKind.mobile': {'phone': " + BIN + "}}",
+                "{'byKind.mobile': {'$exists': true}}", "{'byKind': {'mobile': {'phone': 'plain'}}}",
+                "{'email': 'plain'}", "{'contacts.phone': 'plain'}", "{'_id': 'm1', 'tenant': 'plain'}",
+                "{'$expr': {'$eq': ['$byKind.mobile.phone', 'plain']}}")) {
+            assertThatCode(() -> members.checkFilter("members", doc(filter))).as(filter)
+                    .doesNotThrowAnyException();
+        }
+        assertThatCode(() -> members.checkFilter("elsewhere", doc("{'byKind.mobile.phone': 'plain'}")))
+                .doesNotThrowAnyException();
+    }
+
+    private static EncryptedFieldWriteGuard membersGuard() {
+        return new EncryptedFieldWriteGuard(
+                () -> new EncryptedFieldScanner().scan(EncryptedFieldScannerTest.context(Member.class)));
     }
 
     @Test

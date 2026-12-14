@@ -17,6 +17,7 @@ import com.ahmadre.openfle.mongodb.querysample.Member;
 import com.ahmadre.openfle.mongodb.querysample.MemberRepository;
 import com.ahmadre.openfle.mongodb.support.MongoIntegrationTest;
 import com.ahmadre.openfle.mongodb.support.OpenFleTestApplication;
+import com.mongodb.client.MongoClient;
 import com.mongodb.event.CommandListener;
 import com.mongodb.event.CommandStartedEvent;
 import java.util.Arrays;
@@ -31,7 +32,9 @@ import org.bson.Document;
 import org.bson.types.Binary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.mongodb.autoconfigure.MongoClientSettingsBuilderCustomizer;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Bean;
@@ -43,6 +46,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.data.mongodb.repository.config.EnableMongoRepositories;
@@ -63,6 +67,21 @@ class QueryableOperatorsIntegrationTest extends MongoIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     @EnableMongoRepositories(basePackageClasses = MemberRepository.class)
     static class Wiring {
+
+        /** Hands out the client behind the guard, as the Spring Boot starter does. */
+        @Bean
+        static BeanPostProcessor guardTheClient(ObjectProvider<MongoMappingContext> mappingContext) {
+            return new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String beanName) {
+                    if (bean instanceof MongoClient client) {
+                        return new EncryptedFieldWriteGuard(
+                                () -> new EncryptedFieldScanner().scan(mappingContext.getObject())).guard(client);
+                    }
+                    return bean;
+                }
+            };
+        }
 
         @Bean
         MongoClientSettingsBuilderCustomizer recordCommands() {
@@ -181,13 +200,25 @@ class QueryableOperatorsIntegrationTest extends MongoIntegrationTest {
 
     /**
      * Spring Data does not resolve a path through a map key to the property behind it, so the converter is not
-     * called and the value is sent as given. Such a search finds nothing; the documentation names it as a limit.
+     * called for it. The guard refuses the query before the value is sent.
      */
     @Test
-    void mapKeyPath_isNotConverted_andFindsNothing() {
-        assertThat(template.find(query(where("byKind.mobile.phone").is("+49-170-4")), Member.class)).isEmpty();
-        assertThat(template.findOne(query(where("_id").is("m4")), Member.class).byKind.get("mobile").phone)
-                .isEqualTo("+49-170-4");
+    void mapKeyPath_isRefusedByTheGuard_withoutSendingAnything() {
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.find(query(where("byKind.mobile.phone").is("+49-170-4")), Member.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.count(query(where("byKind.mobile.phone").is("+49-170-4")), Member.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.remove(query(where("byKind.mobile.phone").is("+49-170-4")), Member.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.updateMulti(query(where("byKind.mobile.phone").is("+49-170-4")),
+                        new Update().set("tenant", "x"), Member.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.aggregate(Aggregation.newAggregation(Member.class,
+                        Aggregation.match(where("byKind.mobile.phone").is("+49-170-4"))), Document.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.findDistinct(query(where("byKind.mobile.phone").is("+49-170-4")), "tenant",
+                        Member.class, String.class));
     }
 
     @Test
