@@ -19,7 +19,9 @@ For each collection it reads the documents in batches, ordered by `_id`, and onl
 fields that contain encrypted fields. It changes the value in memory, through lists and maps where
 needed, and writes it back with a filter on `_id` and on the value it read. If someone wrote the
 document in between, the filter does not match; the value counts as skipped and is picked up by
-the next run.
+the next run. While the data key of queryable fields is being replaced, their values count as
+skipped too, until the time `beginQueryableRekey` returned
+([replacing the data key](queryable-encryption.md#replacing-the-data-key-of-queryable-fields)).
 
 The filter contains the old value. For a value still in plaintext, the server's slow query log or
 profiler can record it; check their settings before the first run.

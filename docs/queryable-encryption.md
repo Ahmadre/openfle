@@ -263,7 +263,8 @@ The timeline with the default cache time of five minutes:
 | by 15:00 | Every instance writes and searches again. |
 
 A migration run in between, such as the one at the start of an instance, leaves the values of
-these fields under the old key and counts them as `skipped`. `finishQueryableRekey` moves them.
+these fields under the old key and counts them as `skipped` until the time `beginQueryableRekey`
+returned. `finishQueryableRekey` moves them.
 
 The old key is deleted only after a run without failed or skipped values, and only once no value
 in any collection of the database uses it. If another application keeps values under the old key,

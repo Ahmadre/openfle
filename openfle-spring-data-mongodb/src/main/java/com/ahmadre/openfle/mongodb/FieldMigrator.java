@@ -62,7 +62,8 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
  * names and counts.
  *
  * <p>While the data key of queryable fields is being replaced, a run leaves their values under the old key and counts
- * them as skipped, until the moment {@code beginQueryableRekey} returned; {@code finishQueryableRekey} moves them.
+ * them as skipped, until the time {@code beginQueryableRekey} returned ({@code settledAt});
+ * {@code finishQueryableRekey} moves them.
  *
  * <p>For queryable fields a run first declares every field in the register of field modes, so that it works in the
  * mode the register names. A value whose write a unique index refuses, because another document holds the same value
