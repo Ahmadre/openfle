@@ -9,6 +9,7 @@ import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Filters.exists;
 import static com.mongodb.client.model.Filters.or;
 
+import com.ahmadre.openfle.core.FieldContext;
 import com.ahmadre.openfle.core.FieldEncryptionException;
 import com.ahmadre.openfle.core.FieldEncryptor;
 import com.ahmadre.openfle.core.LegacyValueReader;
@@ -23,6 +24,7 @@ import com.mongodb.client.model.Sorts;
 import com.mongodb.client.model.Updates;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -159,7 +161,8 @@ public final class FieldMigrator {
                 confirmedBefore.add(place);
             }
         }
-        byCollectionAndTop.forEach((collection, byTop) -> migrate(collection, byTop, counts, confirmedBefore));
+        Set<String> held = fieldsHeldByKeyChange();
+        byCollectionAndTop.forEach((collection, byTop) -> migrate(collection, byTop, counts, confirmedBefore, held));
         var report = new MigrationReport(counts.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
                 e -> new MigrationReport.Counts(e.getValue()[ENCRYPTED], e.getValue()[CONVERTED],
                         e.getValue()[REENCRYPTED], e.getValue()[SKIPPED], e.getValue()[FAILED],
@@ -187,6 +190,26 @@ public final class FieldMigrator {
                     + " check where they come from.");
         }
         return report;
+    }
+
+    /**
+     * The queryable fields whose values a run leaves under the old key now, because their data key is being replaced
+     * and the replacement has not settled yet. A run decides this once at its start; it counts their values that
+     * are not current as skipped.
+     *
+     * @return the names of these fields
+     */
+    public Set<String> fieldsHeldByKeyChange() {
+        Set<String> held = new TreeSet<>();
+        Map<String, Boolean> byScope = new HashMap<>();
+        for (EncryptedFieldLocation location : locations) {
+            FieldContext context = location.context();
+            if (byScope.computeIfAbsent(context.keyScope() + "/" + context.name(),
+                    key -> !encryptor.mayMoveToActiveKey(context))) {
+                held.add(context.name());
+            }
+        }
+        return held;
     }
 
     private void confirmClean(Map<String, long[]> counts, Instant startedAt) {
@@ -265,7 +288,7 @@ public final class FieldMigrator {
     }
 
     private void migrate(String collectionName, Map<String, List<EncryptedFieldLocation>> byTop,
-            Map<String, long[]> counts, Set<String> confirmedBefore) {
+            Map<String, long[]> counts, Set<String> confirmedBefore, Set<String> held) {
         MongoCollection<BsonDocument> collection = collection(collectionName);
         try (MongoCursor<BsonDocument> cursor = documents(collection, byTop)) {
             while (cursor.hasNext()) {
@@ -279,7 +302,7 @@ public final class FieldMigrator {
                     Map<String, long[]> tally = new LinkedHashMap<>();
                     BsonValue updated = original;
                     for (EncryptedFieldLocation location : locations) {
-                        updated = transform(updated, rest(location), 0, location, tally);
+                        updated = transform(updated, rest(location), 0, location, tally, held);
                         if (confirmedBefore.contains(FieldModeReconciler.place(location))) {
                             long[] t = tally.get(location.context().name());
                             if (t != null) {
@@ -327,18 +350,18 @@ public final class FieldMigrator {
     }
 
     private BsonValue transform(BsonValue value, String[] segments, int index, EncryptedFieldLocation location,
-            Map<String, long[]> tally) {
+            Map<String, long[]> tally, Set<String> held) {
         if (value == null || value.isNull()) {
             return value;
         }
         if (index == segments.length) {
-            return leaf(value, location, tally);
+            return leaf(value, location, tally, held);
         }
         if (value.isArray()) {
             List<BsonValue> elements = new ArrayList<>();
             boolean changed = false;
             for (BsonValue element : value.asArray()) {
-                BsonValue next = transform(element, segments, index, location, tally);
+                BsonValue next = transform(element, segments, index, location, tally, held);
                 changed |= next != element;
                 elements.add(next);
             }
@@ -355,7 +378,7 @@ public final class FieldMigrator {
             if (!selected) {
                 continue;
             }
-            BsonValue next = transform(entry.getValue(), segments, index + 1, location, tally);
+            BsonValue next = transform(entry.getValue(), segments, index + 1, location, tally, held);
             if (next != entry.getValue()) {
                 if (copy == null) {
                     copy = shallowCopy(document);
@@ -366,7 +389,8 @@ public final class FieldMigrator {
         return copy == null ? value : copy;
     }
 
-    private BsonValue leaf(BsonValue value, EncryptedFieldLocation location, Map<String, long[]> tally) {
+    private BsonValue leaf(BsonValue value, EncryptedFieldLocation location, Map<String, long[]> tally,
+            Set<String> held) {
         long[] t = tally.computeIfAbsent(location.context().name(), name -> new long[SLOTS]);
         if (isFormat1(value)) {
             byte[] stored = value.asBinary().getData();
@@ -374,7 +398,7 @@ public final class FieldMigrator {
                 if (encryptor.isCurrent(stored, location.context())) {
                     return value;
                 }
-                if (!encryptor.mayMoveToActiveKey(location.context())) {
+                if (held.contains(location.context().name())) {
                     t[SKIPPED]++;
                     return value;
                 }

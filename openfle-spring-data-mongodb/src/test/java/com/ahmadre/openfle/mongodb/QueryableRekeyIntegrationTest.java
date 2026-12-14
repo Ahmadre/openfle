@@ -120,6 +120,7 @@ class QueryableRekeyIntegrationTest {
         Instant settled = b.rotation().beginQueryableRekey("default");
 
         // a startup migration on the instance that began, before the others have seen the new key
+        assertThat(b.migrator().fieldsHeldByKeyChange()).containsExactly("person.email");
         MigrationReport early = b.migrator().run();
 
         assertThat(early.byField().get("person.email").reencrypted()).isZero();
@@ -131,6 +132,7 @@ class QueryableRekeyIntegrationTest {
         MigrationReport report = b.rotation().finishQueryableRekey("default");
 
         assertThat(report.byField().get("person.email").reencrypted()).isEqualTo(1);
+        assertThat(b.migrator().fieldsHeldByKeyChange()).isEmpty();
         assertThat(fixture.keyIds("people")).containsExactly(b.keys.active(DET).id());
         assertThat(fixture.keyStore.findById(oldKey)).isEmpty();
     }

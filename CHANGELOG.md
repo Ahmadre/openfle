@@ -10,7 +10,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
-- `FieldEncryptor.mayMoveToActiveKey(FieldContext)`.
+- `FieldEncryptor.mayMoveToActiveKey(FieldContext)` and `FieldMigrator.fieldsHeldByKeyChange()`.
 
 ### Fixed
 
@@ -18,7 +18,8 @@ All notable changes to this project are documented in this file. The format foll
   under the old key and counts them as `skipped`, until the moment `beginQueryableRekey` returned.
   Before, a run in that time, such as the one at the start of an instance, moved them to the new
   key while other instances could still search with the old one and missed them.
-  `finishQueryableRekey` moves them as before.
+  `finishQueryableRekey` moves them as before. A run decides this once at its start, and the
+  migration at startup does not repeat itself for these values.
 - The guide to queryable fields says that a field stored in plaintext before cannot be made
   encrypted and queryable while an instance without the annotation still runs.
 
