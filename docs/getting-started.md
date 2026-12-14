@@ -44,6 +44,14 @@ Every field uses the data key of its key scope, `default` unless the annotation 
 A scope of its own for one kind of data lets you make that data unreadable for good by deleting
 its data key. Scope names follow the same character rule, with at most 64 characters.
 
+### Queryable fields
+
+A field with `queryable = true` can be found with an equality query, because the same value always
+gives the same stored bytes. That shows which documents share a value, so use it only for fields
+with many distinct values, such as e-mail addresses or account numbers.
+[Queryable fields](queryable-encryption.md) explains what works, what it reveals and how to make an
+existing field queryable.
+
 ### Projections
 
 A projection or DTO that reads an encrypted field carries the same annotation with the same name:
@@ -81,6 +89,8 @@ Without annotated fields OpenFLE does nothing and needs no key.
 | `openfle.rewrap-on-startup` | `true` | Wrap data keys again under the active master key at startup |
 | `openfle.write-guard` | `true` | Refuse writes through the application's `MongoClient` that would put anything but an OpenFLE value or `null` into an encrypted field |
 | `openfle.migration-batch-size` | `200` | Documents per batch read during the migration |
+| `openfle.fields-collection` | `openfle_fields` | Collection that records for every encrypted field whether it is written in random or queryable form |
+| `openfle.complete-mode-changes` | `true` | Run the migration that confirms a field which is becoming queryable once the wait is over ([queryable fields](queryable-encryption.md#making-an-existing-field-queryable)) |
 
 ## What happens at startup
 
@@ -88,6 +98,7 @@ The application stops with a message that names class and property if
 
 - an annotated field has another type than `String` or `byte[]`,
 - a field name or key scope breaks the character rule,
+- the same field name and key scope is queryable in one place and not in another,
 - Spring Data would not use the OpenFLE converter for an annotated field,
 - there are annotated fields but no master key,
 - a master key is not Base64, is not exactly 32 bytes long, or two keys share an id,
@@ -95,9 +106,10 @@ The application stops with a message that names class and property if
 - a data key in the store is wrapped under a master key that is not configured. The message names
   the master key id and how many data keys need it.
 
-Then OpenFLE creates the index of the key store, wraps data keys again if needed, runs the
-migration and writes one log line with field names and counts. The log never contains values or
-keys.
+Then OpenFLE records every encrypted field in `openfle_fields` (one small document per field name
+and key scope, also for fields that are never queryable), creates the index of the key store, wraps
+data keys again if needed, runs the migration and writes one log line with field names and counts.
+The log never contains values or keys.
 
 ## What the database sees
 
@@ -123,13 +135,14 @@ plaintext. A `$jsonSchema` rule that requires `bsonType: "string"` for such a fi
 | `Update.set` or `setOnInsert` with any other number or a boolean | `IllegalArgumentException`, nothing is sent |
 | Query with `$exists` or `$type` | works, the operand goes through unchanged |
 | Query on `null` | works, Spring Data calls no converter for it |
+| Query with `$eq`, `$ne`, `$in` or `$nin` on a field with `queryable = true` | works, the operand is encrypted the same way ([queryable fields](queryable-encryption.md)) |
 | Any other query on the field | `EncryptedFieldNotQueryableException` naming field and operator |
 | Read a value encrypted by OpenFLE | decrypted |
 | Read a plaintext value | `PlaintextRejectedException`, or the value with `plaintext-read=accept` |
 | Write anything else into an encrypted field, on any path | `UnencryptedWriteException` naming collection and field |
 
-A query on an encrypted field would otherwise never match, because every encryption of the same
-plaintext gives a different value. The exception makes that visible.
+Without `queryable = true` a query on an encrypted field would otherwise never match, because
+every encryption of the same plaintext gives a different value. The exception makes that visible.
 
 Spring Data calls no converter in aggregation pipelines, in `@Query` with a string, in direct
 driver calls and on raw `Document` objects. Encrypt and decrypt there with the `FieldEncryptor`
@@ -149,7 +162,10 @@ and `$pop`. Anything else ends in `UnencryptedWriteException`, before the write.
 
 With Spring Boot's health support on the classpath, the health component `openfle` reports the
 active master key id, the number of data keys under each master key and the number of data keys
-that only decrypt. `management.health.openfle.enabled=false` turns it off.
+that only decrypt. For each encrypted field it shows the phase in `openfle_fields`, whether the
+field can be searched now and whether the annotation differs from the recorded mode; for each key
+scope it shows whether its data key is being replaced. `management.health.openfle.enabled=false`
+turns it off.
 
 Master key values are not shown by the `configprops` and `env` endpoints, even when these are set
 to show values. The same goes for environment variables named `OPENFLE_MASTER_KEY…`. Other names

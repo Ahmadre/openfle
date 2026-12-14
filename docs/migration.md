@@ -5,12 +5,15 @@ encrypted by some earlier scheme of your own.
 
 ## What the migration does
 
-`FieldMigrator` knows every annotated field and works on the raw documents. One run does three
+`FieldMigrator` knows every annotated field and works on the raw documents. One run does four
 things:
 
 1. encrypts plaintext values,
 2. converts values that a `LegacyValueReader` can read into the OpenFLE format,
-3. encrypts values under a data key that is no longer active again with the active one.
+3. encrypts values under a data key that is no longer active again with the active one,
+4. converts values between random and queryable form, as `openfle_fields` names it for the field
+   ([queryable fields](queryable-encryption.md#the-register-of-field-modes)), and confirms a field
+   that becomes queryable once no value is left in the other form.
 
 For each collection it reads the documents in batches, ordered by `_id`, and only the top-level
 fields that contain encrypted fields. It changes the value in memory, through lists and maps where
@@ -27,7 +30,10 @@ that cannot be read (wrong key, damaged) is left as it is and counted as failed.
 overwrites anything it could not decrypt first.
 
 Every run returns a `MigrationReport` with counts per field (encrypted, converted, re-encrypted,
-skipped, failed) and writes them to the log. The log contains field names and counts only.
+skipped, failed) and writes them to the log. The log contains field names and counts only. A value
+that a unique index refuses after conversion counts as failed; the log names the field and the
+document id, not the value. Values in the wrong form in a field that was already confirmed count as
+`stray`, with a warning: an instance wrote them that does not follow `openfle_fields`.
 
 With the starter the migration runs at every startup (`openfle.migrate-on-startup`, on by
 default). The `FieldMigrator` bean can also be called directly.

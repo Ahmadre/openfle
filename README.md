@@ -16,8 +16,9 @@ of your code stays as it is.
 
 It uses two key levels. A master key, which never goes into the database, wraps data keys, which
 are stored in the database. Both can be rotated while the application runs. Values are encrypted
-with XAES-256-GCM and bound to their field name. OpenFLE works with every MongoDB edition,
-Community included, and needs no native library.
+with XAES-256-GCM and bound to their field name. Fields marked `queryable = true` can be found
+with equality queries and a unique index ([limits](docs/queryable-encryption.md#choose-the-field-with-care)).
+OpenFLE works with every MongoDB edition, Community included, and needs no native library.
 
 <p align="center">
   <picture>
@@ -40,7 +41,9 @@ Read these before you rely on OpenFLE:
    when a document is inserted, and `Update.set` has no entity to take it from. MongoDB's
    client-side field level encryption does not bind either.
 2. Whether a field is set, and roughly how long its value is, stays visible.
-3. Encrypted fields cannot be queried.
+3. Only fields marked `queryable = true` can be queried, and only for equality. Such a field shows
+   which documents share a value, so it suits only fields with many distinct values
+   ([queryable fields](docs/queryable-encryption.md#choose-the-field-with-care)).
 4. Only the blocking stack is supported, not `ReactiveMongoTemplate`.
 5. Spring Data calls no converter in aggregation pipelines, `@Query` with a string, direct
    driver calls and on raw `Document` objects. Encrypt values there with the `FieldEncryptor`
@@ -134,6 +137,8 @@ search and the animations in both themes. The same pages are in this repository:
 - [Getting started](docs/getting-started.md): setup, settings, what the database sees
 - [Key management](docs/key-management.md): creating, storing and rotating keys, losing a key
 - [Migration](docs/migration.md): adding OpenFLE to an application with existing data
+- [Queryable fields](docs/queryable-encryption.md): equality queries, indexes, paging and what a
+  queryable field reveals
 - [Threat model](docs/threat-model.md): what OpenFLE protects against and what it does not
 - [Comparison](docs/comparison.md): MongoDB CSFLE and spring-data-mongodb-encrypt
 - [Value format 1](docs/format-1.md): the bytes of an encrypted value, with test vectors
