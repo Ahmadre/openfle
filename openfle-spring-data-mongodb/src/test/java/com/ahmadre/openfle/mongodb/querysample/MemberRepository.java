@@ -9,7 +9,9 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.ScrollPosition;
 import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Window;
 import org.springframework.data.mongodb.repository.MongoRepository;
 
 /** Derived queries on queryable fields, the allowed ones and the refused ones. */
@@ -30,6 +32,12 @@ public interface MemberRepository extends MongoRepository<Member, String> {
     Page<Member> findByStatus(String status, Pageable pageable);
 
     Slice<Member> findSliceByStatus(String status, Pageable pageable);
+
+    Window<Member> findTop50ByStatusOrderBySeqAsc(String status, ScrollPosition position);
+
+    Window<Member> findTop50ByStatusInOrderBySeqAsc(Collection<String> statuses, ScrollPosition position);
+
+    long countByStatusIn(Collection<String> statuses);
 
     List<Member> findByAddressZip(String zip);
 
