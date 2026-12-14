@@ -11,6 +11,7 @@ import com.ahmadre.openfle.core.format.MalformedEnvelopeException;
 import com.ahmadre.openfle.core.format.ValueType;
 import com.ahmadre.openfle.core.key.DataKeys;
 import com.ahmadre.openfle.core.key.InMemoryFieldModeStore;
+import com.ahmadre.openfle.core.key.KeyChangeInProgressException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -30,7 +31,9 @@ import java.util.function.Supplier;
  *
  * <p>Whether a field is written in the searchable form is decided by the register of field modes
  * ({@link FieldModes}), not by the context alone: every instance follows the register, so values written by an
- * instance with another configuration are still found. Thread-safe.
+ * instance with another configuration are still found. While the data key of a queryable scope is being replaced, the
+ * queryable fields of that scope are readable but neither written nor searched ({@link KeyChangeInProgressException});
+ * {@link #reencrypt(byte[], FieldContext)} moves their values to the new key. Thread-safe.
  *
  * <p>A failed check gives the same message for a wrong field, a changed value and a wrong key. Messages name the
  * field and the key id, never a value.
@@ -81,11 +84,11 @@ public final class FieldEncryptor {
      * @param context the field
      * @return the value in format 1
      * @throws IllegalArgumentException if the text cannot be written as UTF-8 without loss (lone surrogates)
+     * @throws KeyChangeInProgressException if the field is written searchable and its data key is being replaced
      */
     public byte[] encrypt(String value, FieldContext context) {
         Objects.requireNonNull(value, "value");
-        Objects.requireNonNull(context, "context");
-        return sealText(value, modes.effective(context));
+        return sealText(value, writable(context));
     }
 
     /**
@@ -94,11 +97,42 @@ public final class FieldEncryptor {
      * @param value the bytes
      * @param context the field
      * @return the value in format 1
+     * @throws KeyChangeInProgressException if the field is written searchable and its data key is being replaced
      */
     public byte[] encrypt(byte[] value, FieldContext context) {
         Objects.requireNonNull(value, "value");
+        return seal(ValueType.BYTES, value, writable(context));
+    }
+
+    /**
+     * Encrypts a stored value again in the mode the register of field modes names for the field, under the active
+     * key of that mode's scope. For migrations: works while the data key of the field is being replaced, and takes
+     * only a value that decrypts in this field, so it cannot bring in a new value.
+     *
+     * @param stored a value in format 1 from this field
+     * @param context the field
+     * @return the same text or bytes in format 1
+     * @throws MalformedEnvelopeException if the value is not format 1
+     * @throws AuthenticationFailedException if the value was changed, belongs to another field or the key is wrong
+     */
+    public byte[] reencrypt(byte[] stored, FieldContext context) {
         Objects.requireNonNull(context, "context");
-        return seal(ValueType.BYTES, value, modes.effective(context));
+        ValueType type = Envelope.parse(stored).type();
+        byte[] plaintext = open(type, stored, context);
+        try {
+            return seal(type, plaintext, modes.effective(context));
+        } finally {
+            Arrays.fill(plaintext, (byte) 0);
+        }
+    }
+
+    private FieldContext writable(FieldContext context) {
+        Objects.requireNonNull(context, "context");
+        FieldContext effective = modes.effective(context);
+        if (effective.queryable() && keys.isChanging(effective.dataKeyScope())) {
+            throw new KeyChangeInProgressException(context.name(), context.keyScope());
+        }
+        return effective;
     }
 
     /**
@@ -108,7 +142,8 @@ public final class FieldEncryptor {
      * @param context the field, configured queryable
      * @return the search value
      * @throws IllegalArgumentException if the field is not configured queryable
-     * @throws QueryableFieldNotReadyException if a search could miss values (see {@link FieldModes#isSearchable})
+     * @throws QueryableFieldNotReadyException if a search could miss values (see {@link FieldModes#isSearchable}),
+     *     also while the scope of the field holds more than one data key
      */
     public byte[] searchValue(String value, FieldContext context) {
         Objects.requireNonNull(value, "value");
@@ -123,7 +158,8 @@ public final class FieldEncryptor {
      * @param context the field, configured queryable
      * @return the search value
      * @throws IllegalArgumentException if the field is not configured queryable
-     * @throws QueryableFieldNotReadyException if a search could miss values (see {@link FieldModes#isSearchable})
+     * @throws QueryableFieldNotReadyException if a search could miss values (see {@link FieldModes#isSearchable}),
+     *     also while the scope of the field holds more than one data key
      */
     public byte[] searchValue(byte[] value, FieldContext context) {
         Objects.requireNonNull(value, "value");
@@ -143,7 +179,8 @@ public final class FieldEncryptor {
         if (!context.queryable()) {
             throw new IllegalArgumentException("Field " + context.name() + " is not queryable");
         }
-        if (!modes.isSearchable(context, keys.active(context.dataKeyScope()).id())) {
+        String scope = context.dataKeyScope();
+        if (!modes.isSearchable(context, keys.active(scope).id()) || keys.isChanging(scope)) {
             throw new QueryableFieldNotReadyException(context.name());
         }
     }

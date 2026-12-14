@@ -384,12 +384,153 @@ class DataKeysTest {
                 Duration.ofSeconds(-1), clock)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test
+    void cache_expiresAlthoughWallClockWentBack() {
+        var id = keys.active("default").id();
+        keys.rotate("default");
+        keys.byId(id);
+        store.delete(id);
+
+        clock.moveWallClock(Duration.ofHours(-1));
+        clock.moveMonotonic(TTL.plusSeconds(1));
+
+        assertThatThrownBy(() -> keys.byId(id)).isInstanceOf(UnknownDataKeyException.class);
+    }
+
+    @Test
+    void cache_holdsAlthoughWallClockJumpedAhead() {
+        var id = keys.active("default").id();
+        keys.rotate("default");
+        keys.byId(id);
+        store.delete(id);
+
+        clock.moveWallClock(Duration.ofHours(1));
+        clock.moveMonotonic(TTL.minusSeconds(1));
+
+        assertThat(keys.byId(id).id()).isEqualTo(id);
+    }
+
+    @Test
+    void settledAt_usesAtLeastSixtySeconds() {
+        var shortCache = new DataKeys(store, new LocalKeyEncryptor(Map.of("old", OLD), "old"), Duration.ofSeconds(10),
+                clock, Set.of(), clock::nanos);
+        shortCache.active("default/det");
+
+        assertThat(shortCache.settledAt("default/det")).isEqualTo(clock.instant().plusSeconds(70));
+    }
+
+    @Test
+    void settledAt_isTheNewestKeyPlusTwiceTheCacheTime() {
+        keys.active("default/det");
+        clock.advance(Duration.ofMinutes(3));
+        keys.rotate("default/det");
+
+        assertThat(keys.settledAt("default/det")).isEqualTo(clock.instant().plus(TTL).plus(TTL));
+    }
+
+    @Test
+    void isChanging_withOneKey_isFalse() {
+        keys.active("default/det");
+
+        assertThat(keys.isChanging("default/det")).isFalse();
+        assertThat(keys.isChanging("other")).isFalse();
+    }
+
+    @Test
+    void isChanging_afterRotationOnThisInstance_isTrueAtOnce() {
+        keys.active("default/det");
+        keys.active("default");
+        keys.rotate("default/det");
+
+        assertThat(keys.isChanging("default/det")).isTrue();
+        assertThat(keys.isChanging("default")).isFalse();
+    }
+
+    @Test
+    void isChanging_afterRotationElsewhere_isTrueAfterTheCacheTime() {
+        keys.active("default/det");
+        keysWith("old").rotate("default/det");
+
+        clock.advance(TTL.minusSeconds(1));
+        assertThat(keys.isChanging("default/det")).isFalse();
+
+        clock.advance(Duration.ofSeconds(2));
+        assertThat(keys.isChanging("default/det")).isTrue();
+    }
+
+    @Test
+    void isChanging_afterTheOldKeyIsDeleted_isFalseAfterTheCacheTime() {
+        UUID old = keys.active("default/det").id();
+        keys.rotate("default/det");
+        assertThat(keys.isChanging("default/det")).isTrue();
+        assertThat(keys.delete(old)).isTrue();
+
+        assertThat(keys.isChanging("default/det")).isTrue();
+        clock.advance(TTL.plusSeconds(1));
+        assertThat(keys.isChanging("default/det")).isFalse();
+    }
+
+    @Test
+    void inactiveKeys_listsEveryKeyOfTheScopeButTheActiveOne() {
+        UUID first = keys.active("default/det").id();
+        keys.rotate("default/det");
+        UUID second = keys.active("default/det").id();
+        keys.rotate("default/det");
+        keys.active("default");
+
+        assertThat(keys.inactiveKeys("default/det")).containsExactlyInAnyOrder(first, second);
+        assertThat(keys.inactiveKeys("default")).isEmpty();
+        assertThat(keys.inactiveKeys("nowhere")).isEmpty();
+    }
+
+    @Test
+    void cacheTtl_largerThanNanosecondsCanHold_staysValid() {
+        var forever = new DataKeys(store, new LocalKeyEncryptor(Map.of("old", OLD), "old"),
+                Duration.ofDays(365L * 1000), clock, Set.of(), clock::nanos);
+        UUID id = forever.active("default").id();
+        forever.rotate("default");
+        forever.byId(id);
+        assertThat(store.delete(id)).isTrue();
+        clock.advance(Duration.ofDays(365));
+
+        assertThat(forever.byId(id).id()).isEqualTo(id);
+    }
+
+    @Test
+    void cache_expiresAtExactlyTheCacheTime() {
+        var id = keys.active("default").id();
+        keys.rotate("default");
+        keys.byId(id);
+        store.delete(id);
+
+        clock.moveMonotonic(TTL);
+
+        assertThatThrownBy(() -> keys.byId(id)).isInstanceOf(UnknownDataKeyException.class);
+    }
+
+    @Test
+    void settledAt_ignoresNewerKeysOfOtherScopes() {
+        keys.active("default/det");
+        Instant created = clock.instant();
+        clock.advance(Duration.ofMinutes(3));
+        keys.active("default");
+
+        assertThat(keys.settledAt("default/det")).isEqualTo(created.plus(TTL).plus(TTL));
+    }
+
+    @Test
+    void settledAt_withoutAKey_isRefused() {
+        assertThatThrownBy(() -> keys.settledAt("nowhere"))
+                .isInstanceOf(com.ahmadre.openfle.core.FieldEncryptionException.class)
+                .hasMessageContaining("nowhere");
+    }
+
     private DataKeys keysWith(String masterKeyId) {
         return keysWith(Map.of(masterKeyId, masterKeyId.equals("old") ? OLD : NEW), masterKeyId);
     }
 
     private DataKeys keysWith(Map<String, byte[]> masterKeys, String activeId) {
-        return new DataKeys(store, new LocalKeyEncryptor(masterKeys, activeId), TTL, clock);
+        return new DataKeys(store, new LocalKeyEncryptor(masterKeys, activeId), TTL, clock, Set.of(), clock::nanos);
     }
 
     private static <T> List<T> runConcurrently(int threads, Callable<T> task) throws Exception {
@@ -495,13 +636,30 @@ class DataKeysTest {
     static final class MutableClock extends Clock {
 
         private volatile Instant now;
+        private volatile long nanos = 1_000_000_000L;
 
         MutableClock(Instant start) {
             this.now = start;
         }
 
+        /** Moves the wall clock and the monotonic time forward. */
         void advance(Duration by) {
             now = now.plus(by);
+            nanos += by.toNanos();
+        }
+
+        /** Moves only the wall clock, for example backwards. */
+        void moveWallClock(Duration by) {
+            now = now.plus(by);
+        }
+
+        /** Moves only the monotonic time. */
+        void moveMonotonic(Duration by) {
+            nanos += by.toNanos();
+        }
+
+        long nanos() {
+            return nanos;
         }
 
         @Override

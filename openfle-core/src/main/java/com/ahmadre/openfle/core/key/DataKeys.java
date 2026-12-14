@@ -13,11 +13,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 /**
  * Finds, creates, rotates and re-wraps data keys and keeps unwrapped ones in memory for a while.
@@ -25,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Unwrapped keys and the active key of each scope are cached for {@code cacheTtl} and dropped from the cache
  * the next time the store is asked after that. After a rotation on another
  * instance this instance keeps writing with the old key for at most that long; the old key stays readable.
+ * The cache time is measured with a monotonic clock, so setting the wall clock back does not keep an entry longer.
  * Thread-safe.
  */
 public final class DataKeys {
@@ -34,15 +37,22 @@ public final class DataKeys {
     }
 
     private static final byte[] WRAP_PREFIX = {0x46, 0x4C, 0x4B, 0x01};
+    private static final Duration MIN_MARGIN = Duration.ofSeconds(60);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final DataKeyStore store;
     private final KeyEncryptor encryptor;
     private final Duration cacheTtl;
+    private final long cacheNanos;
     private final Clock clock;
+    private final LongSupplier nanoTime;
     private final Set<UUID> revoked;
     private final ConcurrentHashMap<UUID, Expiring<Resolved>> byId = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Expiring<UUID>> activeByScope = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Expiring<ActiveKey>> activeByScope = new ConcurrentHashMap<>();
+
+    /** The active key of a scope and whether the scope held other keys when it was read. */
+    private record ActiveKey(UUID id, boolean changing) {
+    }
 
     /**
      * Creates the key manager.
@@ -69,13 +79,40 @@ public final class DataKeys {
      * @param revoked the ids of revoked data keys
      */
     public DataKeys(DataKeyStore store, KeyEncryptor encryptor, Duration cacheTtl, Clock clock, Set<UUID> revoked) {
+        this(store, encryptor, cacheTtl, clock, revoked, System::nanoTime);
+    }
+
+    /**
+     * Creates the key manager with revoked data keys (see
+     * {@link #DataKeys(DataKeyStore, KeyEncryptor, Duration, Clock, Set)}) and a monotonic time source for the
+     * cache.
+     *
+     * @param store where wrapped keys live
+     * @param encryptor wraps and unwraps with the master keys
+     * @param cacheTtl how long unwrapped keys and the active key of a scope stay in memory
+     * @param clock the time source for the times recorded in the key store
+     * @param revoked the ids of revoked data keys
+     * @param nanoTime monotonic time in nanoseconds that measures the cache time, usually {@code System::nanoTime}
+     */
+    public DataKeys(DataKeyStore store, KeyEncryptor encryptor, Duration cacheTtl, Clock clock, Set<UUID> revoked,
+            LongSupplier nanoTime) {
         this.revoked = Set.copyOf(Objects.requireNonNull(revoked, "revoked"));
         this.store = Objects.requireNonNull(store, "store");
         this.encryptor = Objects.requireNonNull(encryptor, "encryptor");
         this.cacheTtl = Objects.requireNonNull(cacheTtl, "cacheTtl");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
         if (cacheTtl.isNegative()) {
             throw new IllegalArgumentException("cacheTtl must not be negative");
+        }
+        this.cacheNanos = nanos(cacheTtl);
+    }
+
+    private static long nanos(Duration duration) {
+        try {
+            return duration.toNanos();
+        } catch (ArithmeticException tooLong) {
+            return Long.MAX_VALUE;
         }
     }
 
@@ -84,6 +121,49 @@ public final class DataKeys {
      */
     public Duration cacheTtl() {
         return cacheTtl;
+    }
+
+    /**
+     * Whether a scope holds more than one data key, as this instance last read it with the active key of the scope:
+     * the answer is at most {@code cacheTtl} old. After {@link #rotate(String)} on this instance it is true at once.
+     * Reads the active key, and creates one if there is none.
+     *
+     * @param scope the key scope
+     * @return {@code true} while the scope holds its active key and at least one other
+     */
+    public boolean isChanging(String scope) {
+        return activeKey(scope).changing();
+    }
+
+    /**
+     * When every instance has read the newest key of a scope: its creation time, plus {@code cacheTtl}, plus the
+     * same again but at least 60 seconds as a margin for clocks that differ. Read from the key store.
+     *
+     * @param scope the key scope
+     * @return the earliest moment the values of the scope may be moved to the active key
+     * @throws FieldEncryptionException if the scope has no key
+     */
+    public Instant settledAt(String scope) {
+        Objects.requireNonNull(scope, "scope");
+        Instant newest = store.findAll().stream()
+                .filter(key -> key.scope().equals(scope))
+                .map(StoredDataKey::createdAt)
+                .max(Instant::compareTo)
+                .orElseThrow(() -> new FieldEncryptionException("No data key for scope " + scope));
+        Duration margin = cacheTtl.compareTo(MIN_MARGIN) > 0 ? cacheTtl : MIN_MARGIN;
+        return newest.plus(cacheTtl).plus(margin);
+    }
+
+    /**
+     * @param scope the key scope
+     * @return the ids of the keys of the scope that are not active, read from the key store
+     */
+    public List<UUID> inactiveKeys(String scope) {
+        Objects.requireNonNull(scope, "scope");
+        return store.findAll().stream()
+                .filter(key -> key.scope().equals(scope) && key.state() != StoredDataKey.State.ACTIVE)
+                .map(StoredDataKey::id)
+                .toList();
     }
 
     /**
@@ -101,11 +181,15 @@ public final class DataKeys {
      * @return the active key
      */
     public Resolved active(String scope) {
+        return byId(activeKey(scope).id());
+    }
+
+    private ActiveKey activeKey(String scope) {
         Objects.requireNonNull(scope, "scope");
-        Instant now = clock.instant();
-        Expiring<UUID> cached = activeByScope.get(scope);
-        if (cached != null && cached.validAt(now)) {
-            return byId(cached.value());
+        long now = nanoTime.getAsLong();
+        Expiring<ActiveKey> cached = activeByScope.get(scope);
+        if (cached != null && cached.validAt(now, cacheNanos)) {
+            return cached.value();
         }
         evictExpired(now);
         StoredDataKey key = store.findActive(scope).orElse(null);
@@ -119,8 +203,13 @@ public final class DataKeys {
         if (revoked.contains(key.id())) {
             throw new RevokedDataKeyException(key.id());
         }
-        activeByScope.put(scope, new Expiring<>(key.id(), now.plus(cacheTtl)));
-        return resolve(key, now);
+        UUID activeId = key.id();
+        boolean changing = store.findAll().stream()
+                .anyMatch(other -> other.scope().equals(scope) && !other.id().equals(activeId));
+        resolve(key, now);
+        var active = new ActiveKey(activeId, changing);
+        activeByScope.put(scope, new Expiring<>(active, now));
+        return active;
     }
 
     /**
@@ -136,9 +225,9 @@ public final class DataKeys {
         if (revoked.contains(id)) {
             throw new RevokedDataKeyException(id);
         }
-        Instant now = clock.instant();
+        long now = nanoTime.getAsLong();
         Expiring<Resolved> cached = byId.get(id);
-        if (cached != null && cached.validAt(now)) {
+        if (cached != null && cached.validAt(now, cacheNanos)) {
             return cached.value();
         }
         evictExpired(now);
@@ -148,7 +237,8 @@ public final class DataKeys {
 
     /**
      * Makes a new active key for a scope; the old one stays readable in state
-     * {@link StoredDataKey.State#DECRYPT_ONLY}.
+     * {@link StoredDataKey.State#DECRYPT_ONLY}. This instance reads the scope again at its next use, so
+     * {@link #isChanging(String)} is true here at once and on other instances within {@code cacheTtl}.
      *
      * @param scope the key scope
      * @return the id of the new active key
@@ -156,9 +246,8 @@ public final class DataKeys {
     public UUID rotate(String scope) {
         Objects.requireNonNull(scope, "scope");
         store.findActive(scope).ifPresent(old -> store.demote(old.id()));
-        activeByScope.remove(scope);
         UUID id = create(scope).id();
-        activeByScope.put(scope, new Expiring<>(id, clock.instant().plus(cacheTtl)));
+        activeByScope.remove(scope);
         return id;
     }
 
@@ -242,15 +331,15 @@ public final class DataKeys {
                 () -> new FieldEncryptionException("No active data key for scope " + scope + " after creating one"));
     }
 
-    private Resolved resolve(StoredDataKey key, Instant now) {
+    private Resolved resolve(StoredDataKey key, long now) {
         Expiring<Resolved> cached = byId.get(key.id());
-        if (cached != null && cached.validAt(now)) {
+        if (cached != null && cached.validAt(now, cacheNanos)) {
             return cached.value();
         }
         byte[] raw = encryptor.unwrap(key.masterKeyId(), key.wrapped(), wrapAad(key.id(), key.scope()));
         try {
             var resolved = new Resolved(key.id(), new Xaes256Gcm(raw));
-            byId.put(key.id(), new Expiring<>(resolved, now.plus(cacheTtl)));
+            byId.put(key.id(), new Expiring<>(resolved, now));
             return resolved;
         } finally {
             Arrays.fill(raw, (byte) 0);
@@ -261,9 +350,9 @@ public final class DataKeys {
      * Drops every cache entry whose time is up, so that an unwrapped key does not stay referenced after
      * {@code cacheTtl}. Called whenever the store is asked, which is at most once per key and {@code cacheTtl}.
      */
-    private void evictExpired(Instant now) {
-        byId.values().removeIf(entry -> !entry.validAt(now));
-        activeByScope.values().removeIf(entry -> !entry.validAt(now));
+    private void evictExpired(long now) {
+        byId.values().removeIf(entry -> !entry.validAt(now, cacheNanos));
+        activeByScope.values().removeIf(entry -> !entry.validAt(now, cacheNanos));
     }
 
     /** @return how many entries the caches hold, for tests */
@@ -271,10 +360,11 @@ public final class DataKeys {
         return byId.size() + activeByScope.size();
     }
 
-    private record Expiring<T>(T value, Instant expiresAt) {
+    /** A cache entry and the monotonic time it was read at. */
+    private record Expiring<T>(T value, long readAt) {
 
-        boolean validAt(Instant now) {
-            return now.isBefore(expiresAt);
+        boolean validAt(long now, long ttlNanos) {
+            return now - readAt < ttlNanos;
         }
     }
 }
