@@ -29,6 +29,9 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Spring Boot 4.0 to 4.2 bring Jackson 3.1; a newer minor line would pull applications past it
+      - dependency-name: "tools.jackson.core:jackson-databind"
+        update-types: ["version-update:semver-minor"]
     groups:
       gradle:
         update-types: [minor, patch]

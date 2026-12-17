@@ -180,6 +180,10 @@ public final class Xaes256Gcm {
         }
     }
 
+    /**
+     * The AES block cipher on exactly one 16-byte block, the building block of the CMAC key derivation.
+     * "AES/ECB/NoPadding" is how the JCA exposes a single block; no message is encrypted this way.
+     */
     private byte[] encryptBlock(byte[] block) {
         try {
             Cipher aes = Cipher.getInstance("AES/ECB/NoPadding");
