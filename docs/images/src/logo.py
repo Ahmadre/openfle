@@ -13,8 +13,8 @@ import subprocess
 import sys
 
 COLORS = {  # black or white for the fields and "Open", hinata honey for the encrypted field and "FLE"; no blue
-    "light": dict(field="#000000", secret="#D9A032", word="#000000", accent="#B9831F"),
-    "dark": dict(field="#FFFFFF", secret="#D9A032", word="#FFFFFF", accent="#D9A032"),
+    "light": dict(field="#000000", sealed="#D9A032", word="#000000", accent="#B9831F"),
+    "dark": dict(field="#FFFFFF", sealed="#D9A032", word="#FFFFFF", accent="#D9A032"),
 }
 
 
@@ -44,7 +44,7 @@ def mark(c, cx=128, cy=128, r=34, stroke=3.5):
                  f'{cx + 5},{cy + 20} L{cx - 5},{cy + 20} Q{cx - 8},{cy + 20} {cx - 7.5},{cy + 17} Z" '
                  f'fill="#000000"/></mask>')
     # the encrypted field ends exactly where the outlines of the others end, so every gap is the same
-    parts.append(f'<path d="{hexagon(cx, cy, r - stroke / 2)}" fill="{c["secret"]}" stroke="{c["secret"]}" '
+    parts.append(f'<path d="{hexagon(cx, cy, r - stroke / 2)}" fill="{c["sealed"]}" stroke="{c["sealed"]}" '
                  f'stroke-width="{stroke}" stroke-linejoin="round" mask="url(#keyhole)"/>')
     return "".join(parts)
 
