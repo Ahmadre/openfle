@@ -1,0 +1,60 @@
+# Opens pull requests for new minor and patch versions. Each one runs the whole CI workflow
+# (all Java and Spring Boot cells, slow tests, mutation tests, published metadata, documentation
+# site) and can only be merged once the "CI passed" check is green.
+# Major versions are left out: they need a person to read the release notes.
+version: 2
+
+updates:
+  # Version catalog, buildSrc and the Gradle wrapper
+  - package-ecosystem: gradle
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      gradle:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: Update
+
+  # Documentation site
+  - package-ecosystem: npm
+    directory: /site
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 3
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      site:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: Update
+
+  # Actions in the workflows, pinned by commit
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Berlin
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        update-types: [major, minor, patch]
+    commit-message:
+      prefix: Update
