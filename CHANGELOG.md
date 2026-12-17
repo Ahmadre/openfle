@@ -15,6 +15,8 @@ All notable changes to this project are documented in this file. The format foll
   versions in the Spring Boot BOMs of 4.0, 4.1 and 4.2, so the published POMs name them directly.
   An application that manages these libraries itself, for example through the Spring Boot BOM,
   keeps the versions it sets; it should set at least these.
+- The javadoc jars no longer bundle the JDK's web fonts, which made up about 4 MB of each jar.
+  Browsers show the pages in their own fonts.
 
 ## [1.2.1] - 2026-12-14
 

@@ -44,6 +44,8 @@ tasks.withType<JavaCompile>().configureEach {
 
 tasks.withType<Javadoc>().configureEach {
     options.encoding = "UTF-8"
+    // The bundled web fonts are about 4 MB per javadoc jar; browsers fall back to their own fonts
+    (options as StandardJavadocDocletOptions).addBooleanOption("-no-fonts", true)
 }
 
 // Javadoc errors show up in every build, not only when a release is packaged.
