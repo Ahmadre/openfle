@@ -76,8 +76,9 @@ jobs:
       # Every Java and properties example in the docs must exist in samples/ or in a test
       - run: python3 -I scripts/check-doc-examples.py
 
+  # Every run, so a pull request (including the ones from Dependabot) is checked by the slow
+  # tests and the mutation tests too, not only the nightly run
   slow:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Slow tests
     runs-on: ubuntu-latest
     steps:
@@ -88,3 +89,35 @@ jobs:
           java-version: 25
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: ./gradlew slowTest :openfle-core:pitest
+
+  site:
+    if: github.event_name != 'schedule'
+    name: Documentation site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  # The one check main requires: green only when every job above succeeded
+  passed:
+    if: always() && github.event_name != 'schedule'
+    name: CI passed
+    needs: [build, vectors, published, docs, slow, site]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then exit 1; fi
+          done
