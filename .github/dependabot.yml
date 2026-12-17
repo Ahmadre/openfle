@@ -4,10 +4,21 @@
 # Major versions are left out: they need a person to read the release notes.
 version: 2
 
+# Google's mirror of Maven Central for the version lookups of the Gradle updates. Maven Central
+# answers the shared addresses of GitHub's runners with 429 at times. The builds in CI still
+# download from Maven Central itself.
+registries:
+  maven-central-mirror:
+    type: maven-repository
+    url: https://maven-central.storage-download.googleapis.com/maven2/
+    replaces-base: true
+
 updates:
   # Version catalog, buildSrc and the Gradle wrapper
   - package-ecosystem: gradle
     directory: /
+    registries:
+      - maven-central-mirror
     schedule:
       interval: weekly
       day: monday
