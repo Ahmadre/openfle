@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-17
+
+### Changed
+
+- `openfle-spring-data-mongodb` depends on `org.mongodb:mongodb-driver-sync` 5.17.0 and
+  `openfle-openbao` on `tools.jackson.core:jackson-databind` 3.1.10. Both are newer than the
+  versions in the Spring Boot BOMs of 4.0, 4.1 and 4.2, so the published POMs name them directly.
+  An application that manages these libraries itself, for example through the Spring Boot BOM,
+  keeps the versions it sets; it should set at least these.
+
 ## [1.2.1] - 2026-12-14
 
 ### Added
@@ -135,7 +145,8 @@ First stable release. Value format 1 and the documents in `openfle_keys` are fro
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
 
-[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/Ahmadre/openfle/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/Ahmadre/openfle/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Ahmadre/openfle/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/Ahmadre/openfle/compare/v1.0.0...v1.1.0

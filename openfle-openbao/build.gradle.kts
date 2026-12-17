@@ -8,7 +8,7 @@ description = "OpenFLE for OpenBao: wraps data keys with OpenBao Transit, withou
 dependencies {
     api(project(":openfle-core"))
     bootPlatform(platform("org.springframework.boot:spring-boot-dependencies:${project.extra["bootVersion"]}"))
-    implementation("tools.jackson.core:jackson-databind")
+    implementation(libs.jackson.databind)
 
     testImplementation(platform(libs.testcontainers.bom))
     testImplementation("org.testcontainers:testcontainers")

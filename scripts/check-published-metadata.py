@@ -8,6 +8,7 @@ Usage: check-published-metadata.py <repository> <version>
 - openfle-core has no dependency at all.
 - No module imports or requires the Spring Boot BOM: a consumer's own Spring Boot version decides.
 - Every dependency in a POM has a version.
+- Pinned dependencies are named at least at the version in MINIMUM.
 """
 import json
 import pathlib
@@ -16,6 +17,12 @@ import xml.etree.ElementTree as ET
 
 NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 MODULES = ["openfle-core", "openfle-spring-data-mongodb", "openfle-openbao", "openfle-spring-boot-starter"]
+# Lowest version a published POM may name, whatever the Spring Boot BOM of the build says
+MINIMUM = {"mongodb-driver-sync": "5.17.0", "jackson-databind": "3.1.10"}
+
+
+def version_key(text):
+    return tuple(int(part) for part in text.split("."))
 
 
 def main(repository, version):
@@ -30,8 +37,11 @@ def main(repository, version):
             problems.append(f"{module}: POM has a dependencyManagement section")
         for dependency in dependencies:
             name = dependency.findtext("m:artifactId", namespaces=NS)
-            if not dependency.findtext("m:version", namespaces=NS):
+            named = dependency.findtext("m:version", namespaces=NS)
+            if not named:
                 problems.append(f"{module}: POM dependency {name} has no version")
+            elif name in MINIMUM and version_key(named) < version_key(MINIMUM[name]):
+                problems.append(f"{module}: POM dependency {name} is {named}, lowest allowed {MINIMUM[name]}")
         metadata = pathlib.Path(f"{base}.module").read_text(encoding="utf-8")
         if "spring-boot-dependencies" in metadata:
             problems.append(f"{module}: Gradle module metadata requires spring-boot-dependencies")
