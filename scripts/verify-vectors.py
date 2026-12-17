@@ -34,6 +34,8 @@ TAG_BYTES = 16
 
 
 def aes_block(key: bytes, block: bytes) -> bytes:
+    """The AES block cipher on exactly one 16-byte block, for the CMAC key derivation. ECB is how the
+    library exposes a single block; no message is encrypted this way."""
     encryptor = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
     return encryptor.update(block) + encryptor.finalize()
 
