@@ -27,12 +27,17 @@ import org.springframework.data.mongodb.MongoDatabaseFactory;
 
 class MongoFieldModeStoreTest {
 
-    private static final String COLLECTION = "openfle_fields";
-    private static final Instant T0 = Instant.parse("2026-12-14T10:00:00.123Z");
-    private static final Instant T1 = T0.plusSeconds(60);
+    static final String COLLECTION = "openfle_fields";
+    static final Instant T0 = Instant.parse("2026-12-14T10:00:00.123Z");
+    static final Instant T1 = T0.plusSeconds(60);
 
-    private final MongoDatabaseFactory factory = MongoContainer.freshDatabase();
-    private final MongoFieldModeStore store = new MongoFieldModeStore(factory, COLLECTION);
+    final MongoDatabaseFactory factory = MongoContainer.freshDatabase();
+    final MongoFieldModeStore store = newStore(factory);
+
+    /** The store under test; the sealed variant overrides it. */
+    MongoFieldModeStore newStore(MongoDatabaseFactory databaseFactory) {
+        return new MongoFieldModeStore(databaseFactory, COLLECTION);
+    }
 
     @Test
     void register_ofAQueryableField_isFreshAndAnnounced_andStoredAsDocumented() {

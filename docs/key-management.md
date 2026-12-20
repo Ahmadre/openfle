@@ -177,6 +177,14 @@ Replace such a key in two steps instead, with a wait in between (ten minutes wit
 timeline and the sample application's two methods for it. Rotating the master key wraps the data
 keys of queryable fields again like all others; their values and search values stay the same.
 
+### Data keys of the register
+
+The data keys of the scope `openfle/register` seal the entries of the register of field modes
+(`openfle_fields`), see [the register](queryable-encryption.md#the-register-of-field-modes). They
+encrypt no values. `rotateDataKey("openfle/register")` creates a new key for new seals; the old
+key stays `DECRYPT_ONLY` and still checks the entries sealed with it, so do not delete it while
+entries carry it. Re-wrapping under a new master key covers them like every other data key.
+
 ## 4. When a key is lost
 
 If a master key is lost, the data keys wrapped under it cannot be unwrapped, and every value they
@@ -209,8 +217,8 @@ after that the data key is in the key cache for `openfle.key-cache-ttl`. OpenFLE
 goes along as `associated_data`, so a wrapped data key opens only for its own id and key scope.
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.2.2")
-implementation("com.ahmadre.openfle:openfle-openbao:1.2.2")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.3.0")
+implementation("com.ahmadre.openfle:openfle-openbao:1.3.0")
 ```
 
 The module itself needs no Spring; `OpenBaoKeyEncryptor` and `OpenBaoClient` can be used on their

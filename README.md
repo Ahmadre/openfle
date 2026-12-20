@@ -28,7 +28,7 @@ OpenFLE works with every MongoDB edition, Community included, and needs no nativ
   </picture>
 </p>
 
-**Status:** `1.2.2` on Maven Central. Value format 1 and the key documents in `openfle_keys` are
+**Status:** `1.3.0` on Maven Central. Value format 1 and the key documents in `openfle_keys` are
 frozen: later versions keep reading them.
 
 ## Known limits
@@ -67,7 +67,7 @@ not.
 Add the starter. It needs Spring Boot 4 and `spring-boot-starter-data-mongodb`:
 
 ```kotlin
-implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.2.2")
+implementation("com.ahmadre.openfle:openfle-spring-boot-starter:1.3.0")
 ```
 
 or with Maven:
@@ -76,7 +76,7 @@ or with Maven:
 <dependency>
     <groupId>com.ahmadre.openfle</groupId>
     <artifactId>openfle-spring-boot-starter</artifactId>
-    <version>1.2.2</version>
+    <version>1.3.0</version>
 </dependency>
 ```
 

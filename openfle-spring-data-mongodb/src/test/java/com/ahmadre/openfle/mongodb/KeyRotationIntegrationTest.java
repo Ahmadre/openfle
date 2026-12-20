@@ -12,6 +12,7 @@ import com.ahmadre.openfle.core.FieldContext;
 import com.ahmadre.openfle.core.FieldEncryptor;
 import com.ahmadre.openfle.core.LegacyValueReader;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
 import com.ahmadre.openfle.mongodb.sample.Account;
 import com.ahmadre.openfle.mongodb.sample.Device;
@@ -83,6 +84,18 @@ class KeyRotationIntegrationTest extends MongoIntegrationTest {
         assertThat(keyStore.findById(old)).isEmpty();
         assertThat(keyIdOfSecret("x1")).isEqualTo(fresh);
         assertThat(template.findById("x1", Account.class).getSecret()).isEqualTo("value");
+    }
+
+    @Test
+    void retireDataKey_ofTheRegisterScope_isRefused_becauseSealsUseIt() {
+        UUID old = dataKeys.active(FieldStateSeal.SCOPE).id();
+        rotation.rotateDataKey(FieldStateSeal.SCOPE);
+
+        assertThatThrownBy(() -> rotation.retireDataKey(old))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("register");
+        assertThat(keyStore.findById(old)).isPresent();
+        assertThat(rotation.retireDataKey(UUID.randomUUID())).isFalse();
     }
 
     @Test

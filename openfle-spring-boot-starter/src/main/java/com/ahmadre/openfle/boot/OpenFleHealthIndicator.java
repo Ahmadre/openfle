@@ -6,12 +6,14 @@ package com.ahmadre.openfle.boot;
 
 import com.ahmadre.openfle.core.FieldContext;
 import com.ahmadre.openfle.core.FieldEncryptor;
+import com.ahmadre.openfle.core.key.AlteredFieldModeException;
 import com.ahmadre.openfle.core.key.DataKeyStore;
 import com.ahmadre.openfle.core.key.FieldModeStore;
 import com.ahmadre.openfle.core.key.FieldModeStore.FieldState;
 import com.ahmadre.openfle.core.key.FieldModeStore.Phase;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.StoredDataKey;
+import com.ahmadre.openfle.core.key.UnsealedFieldModeException;
 import com.ahmadre.openfle.mongodb.EncryptedFieldLocation;
 import java.util.List;
 import java.util.Map;
@@ -91,7 +93,17 @@ public class OpenFleHealthIndicator extends AbstractHealthIndicator {
         Map<String, Map<String, Object>> fields = new TreeMap<>();
         for (EncryptedFieldLocation location : locations.get()) {
             FieldContext context = location.context();
-            Optional<FieldState> state = register.find(context.name(), context.keyScope());
+            Optional<FieldState> state;
+            String untrusted = null;
+            try {
+                state = register.find(context.name(), context.keyScope());
+            } catch (AlteredFieldModeException e) {
+                state = Optional.empty();
+                untrusted = "ALTERED";
+            } catch (UnsealedFieldModeException e) {
+                state = Optional.of(e.state());
+                untrusted = "UNSEALED";
+            }
             boolean differs = state.isPresent() && context.queryable() != state.get().deterministic();
             Map<String, Object> previous = fields.get(context.name());
             if (previous != null) {
@@ -103,7 +115,11 @@ public class OpenFleHealthIndicator extends AbstractHealthIndicator {
             boolean searchable = state.isPresent() && state.get().phase() == Phase.QUERYABLE && context.queryable()
                     && fieldEncryptor != null && fieldEncryptor.isSearchable(context);
             Map<String, Object> details = new TreeMap<>();
-            details.put("phase", state.map(s -> s.phase().name()).orElse("UNREGISTERED"));
+            details.put("phase", "ALTERED".equals(untrusted) ? untrusted
+                    : state.map(s -> s.phase().name()).orElse("UNREGISTERED"));
+            if (untrusted != null) {
+                details.put("registerEntry", untrusted);
+            }
             details.put("searchable", searchable);
             details.put("configuredDiffers", differs);
             fields.put(context.name(), details);

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-21
+
 ### Changed
 
 - A value decrypts only with a data key of the field's key scope or of its queryable scope
@@ -36,6 +38,17 @@ All notable changes to this project are documented in this file. The format foll
   old value through. When a guarded client refuses to write a field back, because a value in it
   stays unencrypted next to a changed one, the migration counts the field as failed and goes on,
   as it does for a duplicate key; before, the exception stopped the run.
+
+- The register of field modes (`openfle_fields`) is sealed. Each entry carries an XAES-256-GCM tag
+  over field name, key scope and state, under a data key of the new scope `openfle/register`. An
+  entry whose seal does not match is ignored and logged as an error, and the field is written in
+  its configured mode; a field configured with random values can no longer be switched to the
+  searchable form by changing its entry in the database. Entries from 1.2 are sealed as they are
+  when first read, except one that names searchable values for a field configured with random
+  values. Update every instance before changing the mode of a field. New: `FieldStateSeal`,
+  `AlteredFieldModeException`, `UnsealedFieldModeException`, `FieldModeStore.adopt` and a
+  `MongoFieldModeStore` constructor with a seal, which the starter uses. The health details show
+  `phase: ALTERED` for an ignored entry.
 
 ### Fixed
 
@@ -184,7 +197,8 @@ First stable release. Value format 1 and the documents in `openfle_keys` are fro
 - A logo, and diagrams and animations in the README and the documentation; `docs/images/src`
   rebuilds them.
 
-[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/Ahmadre/openfle/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/Ahmadre/openfle/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/Ahmadre/openfle/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/Ahmadre/openfle/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/Ahmadre/openfle/compare/v1.1.0...v1.2.0
