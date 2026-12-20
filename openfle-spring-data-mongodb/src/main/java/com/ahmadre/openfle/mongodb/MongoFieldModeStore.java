@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.UnaryOperator;
 import org.bson.Document;
 import org.bson.types.Binary;
@@ -60,7 +61,7 @@ public final class MongoFieldModeStore implements FieldModeStore {
     private static final String SEAL = "seal";
     private static final String SEAL_KEY = "key";
     private static final String SEAL_TAG = "tag";
-    private static final int ATTEMPTS = 16;
+    private static final int ATTEMPTS = 32;
     private static final List<String> CONFIRMABLE = List.of(Phase.TO_QUERYABLE.name(), Phase.QUERYABLE.name());
 
     private final MongoDatabaseFactory databaseFactory;
@@ -210,7 +211,8 @@ public final class MongoFieldModeStore implements FieldModeStore {
 
     /**
      * Reads the entry, checks its seal, and replaces state and seal if the change gives a new state; only if the seal
-     * is still the one read, else it reads again.
+     * is still the one read, else it reads again after a short pause. A change that leaves the state as it is writes
+     * nothing. Gives up with {@code false} if other instances keep changing the entry.
      *
      * @param change the new state for the state read, or {@code null} to leave it
      * @param stamp whether to set {@code confirmedAt}: to now for a confirmed field, else to null
@@ -226,6 +228,10 @@ public final class MongoFieldModeStore implements FieldModeStore {
             if (next == null) {
                 return false;
             }
+            if (next.equals(fromDocument(document))) {
+                // nothing changes, confirmedAt included: it keeps the first confirmation of this state
+                return true;
+            }
             List<Bson> sets = new ArrayList<>(List.of(Updates.set(PHASE, next.phase().name()),
                     Updates.set(SINCE, Date.from(next.since())), Updates.set(FRESH, next.fresh()),
                     Updates.set(CONFIRMED_KEY, next.confirmedKey() == null ? null : next.confirmedKey().toString()),
@@ -238,8 +244,17 @@ public final class MongoFieldModeStore implements FieldModeStore {
             if (collection().updateOne(sameSeal, Updates.combine(sets)).getMatchedCount() == 1) {
                 return true;
             }
+            pause(attempt);
         }
-        throw new IllegalStateException("The register entry of field " + fieldName + " kept changing");
+        return false;
+    }
+
+    private static void pause(int attempt) {
+        try {
+            Thread.sleep(ThreadLocalRandom.current().nextLong(1, 2L + Math.min(attempt, 10) * 5L));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** The state of a document, with its seal checked if this store seals. */

@@ -208,8 +208,13 @@ changed.
 Entries written by OpenFLE 1.2 have no seal. An instance of a later version seals such an entry as
 it is the first time it reads it, unless the entry names searchable values for a field the
 instance is configured to write with random values: that is what a changed entry would say, so it
-is ignored as above. Update every instance before you change the mode of a field: an older
-instance changes entries without renewing their seal, and the newer ones then ignore them.
+is ignored as above. Update every instance before you change the mode of a field or store it in a
+new place (collection or path): an older instance changes entries without renewing their seal, and
+the newer ones then ignore them until the entry is deleted.
+
+The seal protects a field that no instance is configured to make queryable. Once one instance is
+configured with `queryable = true` for a field name and key scope, it announces the searchable form
+at startup and every instance follows, as described above; that holds with or without a seal.
 
 ## Making an existing field queryable
 

@@ -65,6 +65,19 @@ class SealedMongoFieldModeStoreTest extends MongoFieldModeStoreTest {
     }
 
     @Test
+    void aChangeThatLeavesTheStateAsItIs_writesNothing() {
+        UUID key = UUID.randomUUID();
+        store.register("member.email", "default", true, T0);
+        assertThat(store.confirm("member.email", "default", key, Set.of("members:email"))).isTrue();
+        Document before = raw().find().first();
+
+        assertThat(store.confirm("member.email", "default", key, Set.of("members:email"))).isTrue();
+        assertThat(store.move("member.email", "default", Phase.RANDOM, Phase.TO_QUERYABLE, T1)).isFalse();
+
+        assertThat(raw().find().first()).isEqualTo(before);
+    }
+
+    @Test
     void anEntryChangedInTheDatabase_isRefused_andAFieldConfiguredRandom_staysRandom() {
         store.register("member.email", "default", false, T0);
         raw().updateOne(eq("_id", "default/member.email"), Updates.set("phase", "TO_QUERYABLE"));

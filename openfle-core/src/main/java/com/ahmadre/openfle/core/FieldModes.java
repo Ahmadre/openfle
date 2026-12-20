@@ -38,6 +38,7 @@ public final class FieldModes {
 
     private static final Duration MIN_MARGIN = Duration.ofSeconds(60);
     private static final System.Logger LOG = System.getLogger(FieldModes.class.getName());
+    private static final int ADOPT_ATTEMPTS = 3;
 
     private final FieldModeStore store;
     private final Duration cacheTtl;
@@ -258,13 +259,23 @@ public final class FieldModes {
             return ignore(context, new AlteredFieldModeException(context.name(), context.keyScope(),
                     "it has no seal and names searchable values for a field configured with random values"));
         }
-        store.adopt(context.name(), context.keyScope(), found);
-        try {
-            return read(context);
-        } catch (UnsealedFieldModeException | AlteredFieldModeException e) {
-            return ignore(context, e instanceof AlteredFieldModeException altered ? altered
-                    : new AlteredFieldModeException(context.name(), context.keyScope(), "it could not be sealed"));
+        FieldState seen = found;
+        for (int attempt = 0; attempt < ADOPT_ATTEMPTS; attempt++) {
+            store.adopt(context.name(), context.keyScope(), seen);
+            try {
+                return read(context);
+            } catch (UnsealedFieldModeException e) {
+                // changed in between by an instance without seals: take the new state, if it is acceptable
+                seen = e.state();
+                if (!context.queryable() && seen.deterministic()) {
+                    break;
+                }
+            } catch (AlteredFieldModeException e) {
+                return ignore(context, e);
+            }
         }
+        return ignore(context, new AlteredFieldModeException(context.name(), context.keyScope(),
+                "it has no seal and could not be sealed; an instance of a version without seals keeps changing it"));
     }
 
     /**

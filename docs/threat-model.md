@@ -84,7 +84,9 @@ is stored, never values or keys. Each entry carries a seal: an XAES-256-GCM tag 
 key scope and state, under a data key of the scope `openfle/register`. An entry changed in the
 database, or a seal copied from another entry, is ignored and logged as an error each time it is
 read; the field is then written in its configured mode and not searched. So nobody without the
-master key can switch a field configured with random values to the searchable form. Not covered:
+master key can switch a field that no instance is configured to make queryable to the searchable
+form. A field that one instance is configured to make queryable is written in the searchable form
+by every instance sharing its name and key scope, by design. Not covered:
 putting back an older sealed entry of the same field, deleting an entry (the field starts again from
 its configuration), and the state of the data keys. With these, someone who can write to the
 database can make searches on a field be refused or miss values, and a field that was queryable

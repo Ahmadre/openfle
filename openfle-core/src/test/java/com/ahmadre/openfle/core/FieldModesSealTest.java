@@ -40,6 +40,7 @@ class FieldModesSealTest {
         boolean altered;
         boolean sealed;
         boolean adoptSeals = true;
+        int failingAdopts;
 
         private void check(String fieldName, String keyScope) {
             if (altered) {
@@ -78,6 +79,10 @@ class FieldModesSealTest {
         @Override
         public boolean adopt(String fieldName, String keyScope, FieldState state) {
             adopted.add(state);
+            if (failingAdopts > 0) {
+                failingAdopts--;
+                return false;
+            }
             sealed = adoptSeals;
             return adoptSeals;
         }
@@ -144,6 +149,19 @@ class FieldModesSealTest {
         assertThat(modes.state(AS_RANDOM).phase()).isEqualTo(Phase.RANDOM);
         assertThat(modes.state(AS_RANDOM).since()).isEqualTo(CONFIRMED.since());
         assertThat(random.adopted).hasSize(1);
+    }
+
+    @Test
+    void anUnsealedEntry_changedWhileBeingSealed_isSealedOnTheNextAttempt() {
+        var store = new SealingStore();
+        store.put(CONFIRMED);
+        store.sealed = false;
+        store.failingAdopts = 2;
+
+        FieldState state = modes(store).state(AS_QUERYABLE);
+
+        assertThat(state.confirmedKey()).isEqualTo(KEY);
+        assertThat(store.adopted).hasSize(3);
     }
 
     @Test
