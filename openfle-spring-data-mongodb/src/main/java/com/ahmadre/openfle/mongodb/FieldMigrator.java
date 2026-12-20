@@ -329,6 +329,13 @@ public final class FieldMigrator {
                                     + String.join(", ", tally.keySet()) + " in " + collectionName + " (_id "
                                     + describe(id) + "); another document holds the same value. The value stays as"
                                     + " it is and counts as failed.");
+                        } catch (UnencryptedWriteException e) {
+                            // a guarded client: another value in the same field stays unencrypted, for example
+                            // plaintext that may not be read
+                            moveTo = FAILED;
+                            LOG.warn("OpenFLE migration: " + top + " in " + collectionName + " (_id " + describe(id)
+                                    + ") still holds a value that is not encrypted, so the write guard refused to"
+                                    + " write it back. The field stays as it is and counts as failed.");
                         }
                         if (moveTo >= 0) {
                             int target = moveTo;
@@ -547,7 +554,7 @@ public final class FieldMigrator {
                 new BsonArray(List.of(new BsonString("$" + top), new BsonDocument("$literal", original)))));
     }
 
-        private MongoCollection<BsonDocument> collection(String name) {
+    private MongoCollection<BsonDocument> collection(String name) {
         return databaseFactory.getMongoDatabase().getCollection(name, BsonDocument.class);
     }
 

@@ -48,8 +48,9 @@ Read these before you rely on OpenFLE:
 5. Spring Data calls no converter in aggregation pipelines, `@Query` with a string, direct
    driver calls and on raw `Document` objects. Encrypt values there with the `FieldEncryptor`
    bean. The starter's write guard refuses an unencrypted value for an encrypted field on these
-   paths as long as they go through the application's `MongoClient`. It does not see
-   `runCommand`, aggregations with `$out` or `$merge`, client-level bulk writes or other clients.
+   paths as long as they go through the application's `MongoClient`, and refuses bulk writes of
+   the client itself. It does not see `runCommand`, aggregations with `$out` or `$merge` or other
+   clients.
 6. OpenFLE finds encrypted fields by starting at the `@Document` types and following the
    declared types of their fields, including `@Unwrapped` types with their prefix. It does not
    find fields of an entity without `@Document`, fields of a subtype that a field does not

@@ -20,14 +20,22 @@ All notable changes to this project are documented in this file. The format foll
   queries, so they pass; a filter written for the driver, a query that names only a collection or
   a document given as such (`where("byKind").is(new Document(...))`) is refused before it is sent.
   In the filter of an upsert, the elements of `$in` and `$all` must be OpenFLE values or `null`
-  as well.
+  as well. The same check covers the conditions of `$pull` and `$pullAll`, the `$elemMatch` of a
+  projection, `min` and `max`, the partial filter of an index and the leading `$match` stages of a
+  view.
+- Copies of a guarded client made with `withWriteConcern`, `withTimeout` and the other `with...`
+  methods are guarded as well. A bulk write of the client itself (`MongoClient.bulkWrite`) is
+  refused while encrypted fields are known, because its models do not show what they write; use
+  Spring Data or the `bulkWrite` of each collection.
 - `OpenBaoKeyEncryptor.wrap` checks the type of the Transit key before it sends a data key, as
   `isCurrent` already did, so a key of another type is refused from the first data key on.
 - The application stops at startup if a stored name on the way to an encrypted field cannot be
   told apart from a path: a dot in a name stored as one key
   (`@Field(name = "a.b", nameType = KEY)`), a part `*`, or a part starting with `$`.
 - The migration matches the document it rewrites with `$expr`, so that a guarded client lets the
-  old value through.
+  old value through. When a guarded client refuses to write a field back, because a value in it
+  stays unencrypted next to a changed one, the migration counts the field as failed and goes on,
+  as it does for a duplicate key; before, the exception stopped the run.
 
 ### Fixed
 

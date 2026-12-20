@@ -25,4 +25,15 @@ public class UnencryptedWriteException extends FieldEncryptionException {
                 + location.context().name() + ") is not encrypted by OpenFLE. Write it through Spring Data with an"
                 + " entity, or encrypt it with the FieldEncryptor bean; to remove it, use $unset.");
     }
+
+    /**
+     * Creates the exception for a bulk write of the client, whose models do not show what they write.
+     *
+     * @param location an encrypted field the write could reach
+     */
+    UnencryptedWriteException(EncryptedFieldLocation location) {
+        super("Refused a bulk write of the client: OpenFLE cannot see what its models write, and " + location.path()
+                + " in " + location.collection() + " is encrypted. Write through Spring Data, or with the bulkWrite"
+                + " of each collection.");
+    }
 }

@@ -9,11 +9,14 @@ import com.mongodb.client.ClientSession;
 import com.mongodb.client.DistinctIterable;
 import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoCluster;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.DeleteManyModel;
 import com.mongodb.client.model.DeleteOneModel;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
+import com.mongodb.client.model.IndexModel;
+import com.mongodb.client.model.IndexOptions;
 import com.mongodb.client.model.InsertOneModel;
 import com.mongodb.client.model.ReplaceOneModel;
 import com.mongodb.client.model.UpdateManyModel;
@@ -44,20 +47,25 @@ import org.springframework.cglib.proxy.InvocationHandler;
  *
  * <p>The guard works on the documents the driver sends, with the stored field names: {@code @Field} names, the
  * prefixes of {@code @Unwrapped}, map keys and array positions. At the path of an encrypted field it lets through a
- * value of BSON binary subtype {@code 0x80}, {@code null} and the removing operators ({@code $unset}, {@code $pull},
- * {@code $pullAll}, {@code $pop}); anything else ends in {@link UnencryptedWriteException}. It checks inserts,
- * replacements, updates with operators, update pipelines, the filters of upserts and bulk writes. It does not check {@code runCommand},
- * aggregations with {@code $out} or {@code $merge}, or client-level bulk writes.
+ * value of BSON binary subtype {@code 0x80}, {@code null} and the removing operators ({@code $unset}, {@code $pop},
+ * and {@code $pull} and {@code $pullAll} with conditions it would let through in a filter); anything else ends in
+ * {@link UnencryptedWriteException}. It checks inserts, replacements, updates with operators, update pipelines, the
+ * filters of upserts and bulk writes. It refuses bulk writes of the client, whose models do not show what they
+ * write, while encrypted fields are known. It does not check {@code runCommand}, aggregations with {@code $out} or
+ * {@code $merge}, or expressions in update pipelines that compute a value from other fields.
  *
  * <p>It also checks filters, which hold plaintext wherever Spring Data's converter did not see them: a path through a
  * map key or a nested list, a document or list given as such, a query on a collection name only, a filter written
  * for the driver. In the filters of reads, counts, deletes and updates, in filters set later with
- * {@code filter(Bson)}, in array filters and in the leading {@code $match} stages of aggregations, a condition on an
- * encrypted field may hold an OpenFLE value or {@code null}, compared with {@code $eq}, {@code $ne}, {@code $in} or
- * {@code $nin}, or ask for {@code $exists} or {@code $type}; a document or list compared as a whole may hold only
- * OpenFLE values or {@code null} at the paths of encrypted fields inside it; anything else ends in
- * {@link EncryptedFieldNotQueryableException} before the filter is sent. Conditions inside {@code $expr},
- * {@code $text} and {@code $where} are not checked.
+ * {@code filter(Bson)}, in the {@code $elemMatch} of a projection, in {@code min} and {@code max}, in array filters,
+ * in the partial filters of indexes and in the leading {@code $match} stages of aggregations and views, a condition
+ * on an encrypted field may hold an OpenFLE value or {@code null}, compared with {@code $eq}, {@code $ne},
+ * {@code $in} or {@code $nin}, or ask for {@code $exists} or {@code $type}; a document or list compared as a whole
+ * may hold only OpenFLE values or {@code null} at the paths of encrypted fields inside it; anything else ends in
+ * {@link EncryptedFieldNotQueryableException} before the filter is sent. Not checked: conditions inside
+ * {@code $expr}, {@code $text}, {@code $where} and {@code $jsonSchema}, aggregation expressions in projections,
+ * later aggregation stages, the pipelines of {@code watch}, the query of {@code $geoNear}, and reads through a view,
+ * which the guard knows only by its own name.
  *
  * <p>{@link #guard(MongoClient)} wraps a client so that every collection obtained from it checks its writes. The
  * Spring Boot starter does that for the application's {@code MongoClient}. Thread-safe.
@@ -69,8 +77,6 @@ public final class EncryptedFieldWriteGuard {
     private static final List<String> APPENDING = List.of("$push", "$addToSet");
     private static final List<String> LOGICAL = List.of("$and", "$or", "$nor");
     private static final List<String> EXISTENCE = List.of("$exists", "$type");
-    private static final Check NONE = (method, args) -> {
-    };
 
     private final Supplier<? extends Collection<EncryptedFieldLocation>> locations;
     private volatile Snapshot snapshot = new Snapshot(null, Map.of());
@@ -91,6 +97,8 @@ public final class EncryptedFieldWriteGuard {
      * @param collection the collection written to
      * @param update the update, for example {@code {"$set": {...}}}
      * @throws UnencryptedWriteException if it would store an unencrypted value in an encrypted field
+     * @throws EncryptedFieldNotQueryableException if {@code $pull} or {@code $pullAll} compares an encrypted field
+     *     like a filter that {@link #checkFilter(String, BsonDocument)} refuses
      */
     public void checkUpdate(String collection, BsonDocument update) {
         List<Target> targets = targets(collection);
@@ -103,7 +111,14 @@ public final class EncryptedFieldWriteGuard {
                 checkDocument(collection, update);
                 return;
             }
-            if (REMOVING.contains(operator) || !operation.getValue().isDocument()) {
+            if (!operation.getValue().isDocument()) {
+                continue;
+            }
+            if (operator.equals("$pull") || operator.equals("$pullAll")) {
+                checkPulled(collection, operator, operation.getValue().asDocument());
+                continue;
+            }
+            if (REMOVING.contains(operator)) {
                 continue;
             }
             for (Map.Entry<String, BsonValue> field : operation.getValue().asDocument().entrySet()) {
@@ -422,7 +437,20 @@ public final class EncryptedFieldWriteGuard {
      * @return the guarded client
      */
     public MongoClient guard(MongoClient client) {
-        return proxy(MongoClient.class, Objects.requireNonNull(client, "client"), NONE);
+        return proxy(MongoClient.class, Objects.requireNonNull(client, "client"), clusterCheck());
+    }
+
+    /**
+     * {@code $pull} removes the elements that match a condition, {@code $pullAll} those equal to one of its values:
+     * both compare the field like a filter does.
+     */
+    private void checkPulled(String collection, String operator, BsonDocument fields) {
+        for (Map.Entry<String, BsonValue> field : fields.entrySet()) {
+            BsonValue condition = operator.equals("$pullAll") && field.getValue().isArray()
+                    ? new BsonDocument("$in", field.getValue())
+                    : field.getValue();
+            checkFilter(collection, new BsonDocument(field.getKey(), condition));
+        }
     }
 
     private void checkOperator(String collection, List<Target> targets, String operator, String path,
@@ -718,19 +746,89 @@ public final class EncryptedFieldWriteGuard {
             return guardCollection(other);
         }
         if (result instanceof MongoDatabase database) {
-            return proxy(MongoDatabase.class, database, NONE);
+            return proxy(MongoDatabase.class, database, databaseCheck(database.getCodecRegistry()));
+        }
+        // withWriteConcern, withTimeout and the other with... methods of the client
+        if (result instanceof MongoClient client) {
+            return proxy(MongoClient.class, client, clusterCheck());
+        }
+        if (result instanceof MongoCluster cluster) {
+            return proxy(MongoCluster.class, cluster, clusterCheck());
         }
         return result;
     }
 
-    /** A filter set on a find or distinct after the call, with {@code filter(Bson)}. */
-    private Check filterCheck(String collection, CodecRegistry registry) {
+    /**
+     * The client and its with... copies. A bulk write of the client names its collections in models that do not show
+     * them; it is refused while encrypted fields are known.
+     */
+    private Check clusterCheck() {
         return (method, args) -> {
-            if (method.getName().equals("filter") && args != null && args.length == 1 && args[0] instanceof Bson filter
-                    && !targets(collection).isEmpty()) {
-                checkFilter(collection, bson(filter, registry));
+            if (method.getName().equals("bulkWrite")) {
+                Collection<EncryptedFieldLocation> known = locations.get();
+                if (!known.isEmpty()) {
+                    throw new UnencryptedWriteException(known.iterator().next());
+                }
             }
         };
+    }
+
+    /** A view reads its collection through its pipeline: its leading {@code $match} stages are filters. */
+    private Check databaseCheck(CodecRegistry registry) {
+        return (method, args) -> {
+            if (!method.getName().equals("createView") || args == null || args.length == 0) {
+                return;
+            }
+            int first = args[0] instanceof ClientSession ? 1 : 0;
+            if (args.length > first + 2 && args[first + 1] instanceof String viewOn
+                    && args[first + 2] instanceof List<?> stages && !targets(viewOn).isEmpty()) {
+                checkMatches(viewOn, stages, registry);
+            }
+        };
+    }
+
+    /**
+     * What a find or distinct is given after the call: a filter with {@code filter(Bson)}, a projection whose
+     * {@code $elemMatch} is a condition, and the index bounds of {@code min} and {@code max}.
+     */
+    private Check filterCheck(String collection, CodecRegistry registry) {
+        return (method, args) -> {
+            if (args == null || args.length != 1 || !(args[0] instanceof Bson given) || targets(collection).isEmpty()) {
+                return;
+            }
+            switch (method.getName()) {
+                case "filter" -> checkFilter(collection, bson(given, registry));
+                case "projection" -> {
+                    for (Map.Entry<String, BsonValue> field : bson(given, registry).entrySet()) {
+                        if (field.getValue().isDocument() && field.getValue().asDocument().containsKey("$elemMatch")) {
+                            checkFilter(collection, new BsonDocument(field.getKey(),
+                                    new BsonDocument("$elemMatch", field.getValue().asDocument().get("$elemMatch"))));
+                        }
+                    }
+                }
+                case "min", "max" -> {
+                    for (Map.Entry<String, BsonValue> bound : bson(given, registry).entrySet()) {
+                        checkFilter(collection,
+                                new BsonDocument(bound.getKey(), new BsonDocument("$gte", bound.getValue())));
+                    }
+                }
+                default -> {
+                    // sort, limit and the other options hold no values of a field
+                }
+            }
+        };
+    }
+
+    private void checkMatches(String collection, List<?> stages, CodecRegistry registry) {
+        for (Object stage : stages) {
+            BsonDocument document = bson(stage, registry);
+            if (!document.containsKey("$match")) {
+                break;
+            }
+            if (document.get("$match").isDocument()) {
+                checkFilter(collection, document.getDocument("$match"));
+            }
+        }
     }
 
     private MongoCollection<?> guardCollection(MongoCollection<?> collection) {
@@ -771,6 +869,12 @@ public final class EncryptedFieldWriteGuard {
         }, name, registry);
     }
 
+    private void checkPartialFilter(String name, IndexOptions options, CodecRegistry registry) {
+        if (options.getPartialFilterExpression() != null) {
+            checkFilter(name, bson(options.getPartialFilterExpression(), registry));
+        }
+    }
+
     private void checkReadFilter(String name, String method, Object[] args, int first, CodecRegistry registry) {
         if (args.length <= first) {
             return;
@@ -789,13 +893,19 @@ public final class EncryptedFieldWriteGuard {
             }
             case "aggregate" -> {
                 if (args[first] instanceof List<?> stages) {
-                    for (Object stage : stages) {
-                        BsonDocument document = bson(stage, registry);
-                        if (!document.containsKey("$match")) {
-                            break;
-                        }
-                        if (document.get("$match").isDocument()) {
-                            checkFilter(name, document.getDocument("$match"));
+                    checkMatches(name, stages, registry);
+                }
+            }
+            case "createIndex" -> {
+                if (args.length > first + 1 && args[first + 1] instanceof IndexOptions options) {
+                    checkPartialFilter(name, options, registry);
+                }
+            }
+            case "createIndexes" -> {
+                if (args[first] instanceof List<?> indexes) {
+                    for (Object index : indexes) {
+                        if (index instanceof IndexModel model) {
+                            checkPartialFilter(name, model.getOptions(), registry);
                         }
                     }
                 }

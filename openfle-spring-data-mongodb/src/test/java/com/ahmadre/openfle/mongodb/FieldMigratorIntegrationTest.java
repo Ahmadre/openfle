@@ -118,6 +118,30 @@ class FieldMigratorIntegrationTest extends MongoIntegrationTest {
     }
 
     @Test
+    void run_throughAGuardedClient_countsADocumentFailed_whenAValueNextToAChangedOneStaysUnencrypted(
+            CapturedOutput output) {
+        List<Document> devices = List.of(new Document("token", "legacy:cba"),
+                new Document("token", "Planted-Plaintext-4712"));
+        raw().insertOne(new Document("_id", "m1").append("devices", devices));
+        raw().insertOne(new Document("_id", "m2").append("secret", "legacy:cba"));
+        mappingContext.getPersistentEntity(Account.class);
+        var locations = new EncryptedFieldScanner().scan(mappingContext).stream()
+                .filter(location -> location.collection().equals("accounts")).toList();
+        MongoClient guarded = new EncryptedFieldWriteGuard(() -> locations).guard(mongoClient);
+        var guardedMigrator = new FieldMigrator(
+                new SimpleMongoClientDatabaseFactory(guarded, databaseFactory.getMongoDatabase().getName()),
+                locations, encryptor, legacyReaders, 200);
+
+        MigrationReport report = guardedMigrator.run();
+
+        assertThat(report.byField().get("device.token").failed()).isEqualTo(2);
+        assertThat(report.byField().get("device.token").converted()).isZero();
+        assertThat(report.byField().get("account.secret").converted()).isEqualTo(1);
+        assertThat(raw().find(eq("_id", "m1")).first().getList("devices", Document.class)).isEqualTo(devices);
+        assertThat(output.getAll()).contains("write guard refused").doesNotContain("Planted-Plaintext-4712");
+    }
+
+    @Test
     void run_whenTheDocumentChangesBetweenReadAndWrite_skipsIt_andKeepsTheNewerValue() {
         raw().insertOne(new Document("_id", "c1").append("secret", "old-plain"));
         AtomicBoolean once = new AtomicBoolean();

@@ -38,9 +38,13 @@ only the database sees ciphertext; someone who controls the application sees eve
   visible.
 - Deleting values or keys by someone who can write to the database.
 - Writes and queries the write guard does not see: `runCommand`, aggregations with `$out` or
-  `$merge`, client-level bulk writes, conditions inside `$expr`, `$text` and `$where`, aggregation
-  stages after the leading `$match` stages, clients other than the application's `MongoClient`, and
-  everything with `openfle.write-guard=false`. Values written there stay in plaintext unless the
+  `$merge`, conditions inside `$expr`, `$text`, `$where` and `$jsonSchema`, aggregation
+  expressions in projections, aggregation stages after the leading `$match` stages, the pipelines
+  of `watch`, the query of `$geoNear`, reads through a view, values that an update pipeline
+  computes from other fields, clients other than the application's
+  `MongoClient`, and everything with `openfle.write-guard=false`. Bulk writes of the client itself
+  (`MongoClient.bulkWrite`) are refused while encrypted fields are known, because their models do
+  not show what they write. Values written there stay in plaintext unless the
   application encrypts them with the `FieldEncryptor` bean.
 - Fields OpenFLE does not find: fields of an entity without `@Document`, fields of a subtype that
   a field does not declare, and fields below the first level of a type that contains itself. They

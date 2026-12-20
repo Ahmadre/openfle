@@ -103,6 +103,19 @@ class EncryptedFieldWriteGuardTest {
     }
 
     @Test
+    void pull_andPullAll_compareTheFieldLikeAFilter() {
+        for (String update : List.of("{'$pull': {'devices': {'token': 'x'}}}",
+                "{'$pull': {'devices': {'token': {'$in': ['x']}}}}", "{'$pull': {'secret': 'x'}}",
+                "{'$pullAll': {'devices': [{'token': 'x'}]}}", "{'$pullAll': {'secret': ['x']}}")) {
+            assertThatThrownBy(() -> update(update)).as(update)
+                    .isInstanceOf(EncryptedFieldNotQueryableException.class);
+        }
+        assertThatCode(() -> update("{'$pull': {'devices': {'token': " + BIN + "}}, '$pullAll': {'devices': [{'name':"
+                + " 'n', 'token': null}]}, '$unset': {'secret': ''}, '$pop': {'devices': 1}}"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     void document_ofAnInsertOrReplacement_isCheckedAtEveryEncryptedPath() {
         assertThatThrownBy(() -> guard.checkDocument("accounts", doc("{'_id': 1, 'secret': 'x'}")))
                 .isInstanceOf(UnencryptedWriteException.class);
