@@ -4,9 +4,11 @@
  */
 package com.ahmadre.openfle.core;
 
+import com.ahmadre.openfle.core.key.AlteredFieldModeException;
 import com.ahmadre.openfle.core.key.FieldModeStore;
 import com.ahmadre.openfle.core.key.FieldModeStore.FieldState;
 import com.ahmadre.openfle.core.key.FieldModeStore.Phase;
+import com.ahmadre.openfle.core.key.UnsealedFieldModeException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,11 +27,17 @@ import java.util.function.LongSupplier;
  * {@link #settledAt(FieldContext)}.
  *
  * <p>An entry read from the register is kept for {@code cacheTtl}, measured with monotonic time. A field the register
- * does not know is registered before it is used; absence is never kept. Thread-safe.
+ * does not know is registered before it is used; absence is never kept.
+ *
+ * <p>In a register that seals its entries, an entry whose seal does not match is ignored and logged as an error each
+ * time it is read: the field is written in its configured mode and not searched. An entry without a seal, from a
+ * version that did not seal, is sealed as it is, unless it names searchable values for a field configured with
+ * random values; such an entry is ignored as well. Thread-safe.
  */
 public final class FieldModes {
 
     private static final Duration MIN_MARGIN = Duration.ofSeconds(60);
+    private static final System.Logger LOG = System.getLogger(FieldModes.class.getName());
 
     private final FieldModeStore store;
     private final Duration cacheTtl;
@@ -154,8 +162,13 @@ public final class FieldModes {
         if (state.phase() != Phase.TO_QUERYABLE && state.phase() != Phase.QUERYABLE) {
             return false;
         }
-        boolean confirmed = store.confirm(context.name(), context.keyScope(), activeKey,
-                places.getOrDefault(id(context), Set.of()));
+        boolean confirmed;
+        try {
+            confirmed = store.confirm(context.name(), context.keyScope(), activeKey,
+                    places.getOrDefault(id(context), Set.of()));
+        } catch (AlteredFieldModeException | UnsealedFieldModeException e) {
+            confirmed = false;
+        }
         refresh(context);
         return confirmed;
     }
@@ -218,11 +231,51 @@ public final class FieldModes {
     private FieldState refresh(FieldContext context) {
         Objects.requireNonNull(context, "context");
         long readAt = nanoTime.getAsLong();
-        FieldState state = store.find(context.name(), context.keyScope())
-                .orElseGet(() -> store.register(context.name(), context.keyScope(), context.queryable(),
-                        clock.instant()));
+        FieldState state;
+        try {
+            state = read(context);
+        } catch (UnsealedFieldModeException e) {
+            state = adopt(context, e.state());
+        } catch (AlteredFieldModeException e) {
+            state = ignore(context, e);
+        }
         states.put(id(context), new Cached(state, readAt));
         return state;
+    }
+
+    private FieldState read(FieldContext context) {
+        return store.find(context.name(), context.keyScope())
+                .orElseGet(() -> store.register(context.name(), context.keyScope(), context.queryable(),
+                        clock.instant()));
+    }
+
+    /**
+     * Takes over an entry written by a version without seals. One that names searchable values for a field this
+     * instance is configured to write with random nonces is not taken over: that is what a changed entry would say.
+     */
+    private FieldState adopt(FieldContext context, FieldState found) {
+        if (!context.queryable() && found.deterministic()) {
+            return ignore(context, new AlteredFieldModeException(context.name(), context.keyScope(),
+                    "it has no seal and names searchable values for a field configured with random values"));
+        }
+        store.adopt(context.name(), context.keyScope(), found);
+        try {
+            return read(context);
+        } catch (UnsealedFieldModeException | AlteredFieldModeException e) {
+            return ignore(context, e instanceof AlteredFieldModeException altered ? altered
+                    : new AlteredFieldModeException(context.name(), context.keyScope(), "it could not be sealed"));
+        }
+    }
+
+    /**
+     * The state used instead of an entry that is not trusted: the configured mode, never searched. A field configured
+     * queryable is written in the searchable form, as announced, so that no random values come in meanwhile.
+     */
+    private static FieldState ignore(FieldContext context, AlteredFieldModeException e) {
+        LOG.log(System.Logger.Level.ERROR, e.getMessage());
+        return context.queryable()
+                ? new FieldState(Phase.TO_QUERYABLE, Instant.EPOCH, false, null, Set.of())
+                : new FieldState(Phase.RANDOM, Instant.EPOCH, false, null, Set.of());
     }
 
     private static String id(FieldContext context) {

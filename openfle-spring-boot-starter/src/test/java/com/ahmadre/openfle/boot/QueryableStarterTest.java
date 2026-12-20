@@ -11,7 +11,11 @@ import static org.springframework.data.mongodb.core.query.Query.query;
 
 import com.ahmadre.openfle.boot.querysample.after.Contact;
 import com.ahmadre.openfle.core.QueryableFieldNotReadyException;
+import com.ahmadre.openfle.core.key.DataKeys;
 import com.ahmadre.openfle.core.key.FieldModeStore;
+import com.ahmadre.openfle.core.key.FieldModeStore.FieldState;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
+import com.ahmadre.openfle.core.key.FieldStateSeal.Seal;
 import com.ahmadre.openfle.core.key.InMemoryFieldModeStore;
 import com.ahmadre.openfle.mongodb.FieldMigrator;
 import com.mongodb.client.MongoClient;
@@ -24,6 +28,7 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import org.bson.Document;
+import org.bson.types.Binary;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
@@ -84,12 +89,16 @@ class QueryableStarterTest {
                 .find(new Document("_id", "default/contact.email")).first();
     }
 
-    /** Moves the announcement back, as if the wait were over. */
-    private void waitIsOver() {
-        Instant since = register().getDate("since").toInstant();
+    /** Moves the announcement back, as if the wait were over, and seals the entry again as an instance would. */
+    private void waitIsOver(ConfigurableApplicationContext ctx) {
+        FieldState state = ctx.getBean(FieldModeStore.class).find("contact.email", "default").orElseThrow();
+        FieldState earlier = new FieldState(state.phase(), state.since().minus(Duration.ofMinutes(11)),
+                state.fresh(), state.confirmedKey(), state.places());
+        Seal seal = new FieldStateSeal(ctx.getBean(DataKeys.class)).seal("contact.email", "default", earlier);
         MongoContainer.client().getDatabase(databaseName()).getCollection("openfle_fields").updateOne(
                 new Document("_id", "default/contact.email"),
-                new Document("$set", new Document("since", Date.from(since.minus(Duration.ofMinutes(11))))));
+                new Document("$set", new Document("since", Date.from(earlier.since())).append("seal",
+                        new Document("key", seal.keyId().toString()).append("tag", new Binary(seal.tag())))));
     }
 
     private String databaseName() {
@@ -129,7 +138,7 @@ class QueryableStarterTest {
             assertThat(scheduler.delays).singleElement().satisfies(delay -> assertThat(delay)
                     .isBetween(Duration.ofMinutes(10).minusSeconds(30), Duration.ofMinutes(10).plusSeconds(31)));
 
-            waitIsOver();
+            waitIsOver(ctx);
             scheduler.runAll();
 
             assertThat(search(ctx, ANN)).containsExactly("a");
@@ -157,7 +166,7 @@ class QueryableStarterTest {
                     assertThat(Duration.between(one.at.get(0), two.at.get(0)).abs())
                             .isLessThanOrEqualTo(Duration.ofSeconds(31));
 
-                    waitIsOver();
+                    waitIsOver(first);
                     one.runAll();
                     two.runAll();
 

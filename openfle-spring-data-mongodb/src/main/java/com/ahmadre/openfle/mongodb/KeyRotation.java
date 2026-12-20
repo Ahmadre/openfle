@@ -6,6 +6,9 @@ package com.ahmadre.openfle.mongodb;
 
 import com.ahmadre.openfle.core.FieldContext;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
+import com.ahmadre.openfle.core.key.RevokedDataKeyException;
+import com.ahmadre.openfle.core.key.UnknownDataKeyException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -131,15 +134,28 @@ public final class KeyRotation {
      *
      * @param id the data key
      * @return {@code false} if there is no such key or it is still active
-     * @throws IllegalStateException while values still use the key
+     * @throws IllegalStateException while values still use the key, and for a key of {@value FieldStateSeal#SCOPE},
+     *     whose seals no value count shows
      */
     public boolean retireDataKey(UUID id) {
+        if (sealsTheRegister(id)) {
+            throw new IllegalStateException("Data key " + id + " seals entries of the register of field modes;"
+                    + " without it they count as changed. It is not retired.");
+        }
         long remaining = migrator.countValuesUsingKey(id);
         if (remaining > 0) {
             throw new IllegalStateException("Data key " + id + " still encrypts " + remaining
                     + (remaining == 1 ? " value" : " values") + "; run the migration before retiring it");
         }
         return keys.delete(id);
+    }
+
+    private boolean sealsTheRegister(UUID id) {
+        try {
+            return keys.byId(id, Set.of(FieldStateSeal.SCOPE)).isPresent();
+        } catch (UnknownDataKeyException | RevokedDataKeyException e) {
+            return false;
+        }
     }
 
     private static String queryableScope(String keyScope) {

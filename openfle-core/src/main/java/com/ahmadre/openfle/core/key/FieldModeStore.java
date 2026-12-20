@@ -59,6 +59,8 @@ public interface FieldModeStore {
      * @param fieldName the field name
      * @param keyScope the key scope as configured for the field (without {@code /det})
      * @return the recorded state, if the field was ever registered
+     * @throws AlteredFieldModeException in a store that seals its entries, if the entry's seal does not match
+     * @throws UnsealedFieldModeException in a store that seals its entries, if the entry has no seal yet
      */
     Optional<FieldState> find(String fieldName, String keyScope);
 
@@ -100,4 +102,17 @@ public interface FieldModeStore {
      * @return whether it was recorded
      */
     boolean confirm(String fieldName, String keyScope, UUID keyId, Set<String> places);
+
+    /**
+     * Seals an entry that a version without seals wrote, if it still names exactly the given state. Only a store
+     * that seals its entries does anything here.
+     *
+     * @param fieldName the field name
+     * @param keyScope the key scope as configured for the field
+     * @param state the state the caller read and accepts
+     * @return whether the entry was sealed
+     */
+    default boolean adopt(String fieldName, String keyScope, FieldState state) {
+        return false;
+    }
 }

@@ -9,6 +9,7 @@ import com.ahmadre.openfle.core.FieldModes;
 import com.ahmadre.openfle.core.LegacyValueReader;
 import com.ahmadre.openfle.core.key.DataKeyStore;
 import com.ahmadre.openfle.core.key.DataKeys;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
 import com.ahmadre.openfle.core.key.FieldModeStore;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.mongodb.EncryptedFieldScanner;
@@ -47,8 +48,10 @@ class OpenFleEncryptionConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(FieldModeStore.class)
-    MongoFieldModeStore openFleFieldModeStore(MongoDatabaseFactory databaseFactory, OpenFleProperties properties) {
-        return new MongoFieldModeStore(databaseFactory, properties.getFieldsCollection());
+    MongoFieldModeStore openFleFieldModeStore(MongoDatabaseFactory databaseFactory, OpenFleProperties properties,
+            DataKeys dataKeys) {
+        return new MongoFieldModeStore(databaseFactory, properties.getFieldsCollection(),
+                new FieldStateSeal(dataKeys));
     }
 
     @Bean

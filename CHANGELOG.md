@@ -37,6 +37,17 @@ All notable changes to this project are documented in this file. The format foll
   stays unencrypted next to a changed one, the migration counts the field as failed and goes on,
   as it does for a duplicate key; before, the exception stopped the run.
 
+- The register of field modes (`openfle_fields`) is sealed. Each entry carries an XAES-256-GCM tag
+  over field name, key scope and state, under a data key of the new scope `openfle/register`. An
+  entry whose seal does not match is ignored and logged as an error, and the field is written in
+  its configured mode; a field configured with random values can no longer be switched to the
+  searchable form by changing its entry in the database. Entries from 1.2 are sealed as they are
+  when first read, except one that names searchable values for a field configured with random
+  values. Update every instance before changing the mode of a field. New: `FieldStateSeal`,
+  `AlteredFieldModeException`, `UnsealedFieldModeException`, `FieldModeStore.adopt` and a
+  `MongoFieldModeStore` constructor with a seal, which the starter uses. The health details show
+  `phase: ALTERED` for an ignored entry.
+
 ### Fixed
 
 - Encrypted fields inside nested lists and maps, such as `List<List<Device>>` or

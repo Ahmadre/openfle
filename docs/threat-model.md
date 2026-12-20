@@ -80,9 +80,16 @@ So make a field queryable only if it has many distinct values that are hard to g
 per document. For a field with unique values the equality tells nothing.
 
 The collection `openfle_fields` names each encrypted field with its phase and the places where it
-is stored, never values or keys. Its entries and the state of the data keys are not
-authenticated. Someone who can write to the database can change them so that searches on a field
-are refused or miss values; reading or changing values is not possible that way.
+is stored, never values or keys. Each entry carries a seal: an XAES-256-GCM tag over field name,
+key scope and state, under a data key of the scope `openfle/register`. An entry changed in the
+database, or a seal copied from another entry, is ignored and logged as an error each time it is
+read; the field is then written in its configured mode and not searched. So nobody without the
+master key can switch a field configured with random values to the searchable form. Not covered:
+putting back an older sealed entry of the same field, deleting an entry (the field starts again from
+its configuration), and the state of the data keys. With these, someone who can write to the
+database can make searches on a field be refused or miss values, and a field that was queryable
+before can be written in the searchable form again. Reading or changing values is not possible that
+way.
 
 The construction of algorithm `0x02` ([value format 1](format-1.md#algorithm-0x02)) is built from
 standard parts and has had no external review.

@@ -197,6 +197,20 @@ searches only once its own places (`<collection>:<path>`) are confirmed.
 A field gets an entry the first time an instance starts with it. A new field that is queryable
 from the start is confirmed by the migration at startup and can be searched at once.
 
+Every entry carries a `seal` made with a data key of the scope `openfle/register`, which the master
+key wraps like every other data key. An entry whose seal does not match was changed outside
+OpenFLE: the instance ignores it, logs an error each time it reads it, writes the field in its
+configured mode and does not search it; the health details show `phase: ALTERED`. Find out who
+changed it. To start the field again from its configuration, delete the entry; the next instance
+registers it again. Do not delete the data keys of `openfle/register`, or every entry counts as
+changed.
+
+Entries written by OpenFLE 1.2 have no seal. An instance of a later version seals such an entry as
+it is the first time it reads it, unless the entry names searchable values for a field the
+instance is configured to write with random values: that is what a changed entry would say, so it
+is ignored as above. Update every instance before you change the mode of a field: an older
+instance changes entries without renewing their seal, and the newer ones then ignore them.
+
 ## Making an existing field queryable
 
 1. Run every instance on OpenFLE 1.2.0 or later. Versions 1.0 and 1.1 do not know the register,

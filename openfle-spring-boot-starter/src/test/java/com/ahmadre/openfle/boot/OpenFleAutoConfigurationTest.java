@@ -116,7 +116,8 @@ class OpenFleAutoConfigurationTest {
         sameDatabase.withPropertyValues("openfle.master-keys[0].id=new", "openfle.master-keys[0].value=" + K2)
                 .run(ctx -> {
                     assertThat(ctx).hasFailed();
-                    assertThat(rootOf(ctx.getStartupFailure())).hasMessageContaining("old (2 data keys)");
+                    // default, other and the key that seals the register
+                    assertThat(rootOf(ctx.getStartupFailure())).hasMessageContaining("old (3 data keys)");
                     assertThat(stackTrace(ctx.getStartupFailure())).doesNotContain(K1).doesNotContain(K2);
                 });
     }
@@ -332,9 +333,17 @@ class OpenFleAutoConfigurationTest {
 
                     assertThat(health.getStatus()).isEqualTo(Status.UP);
                     assertThat(health.getDetails()).containsEntry("activeMasterKey", "k1")
-                            .containsEntry("dataKeysByMasterKey", Map.of("k1", 2L))
-                            .containsEntry("decryptOnlyDataKeys", 1L);
+                            .containsEntry("dataKeysByMasterKey", Map.of("k1", 3L))
+                            .containsEntry("decryptOnlyDataKeys", 1L)
+                            .containsEntry("keyChange", Map.of("default", true, "openfle/register", false));
                     assertThat(health.toString()).doesNotContain(K1);
+
+                    ctx.getBean(MongoTemplate.class).getCollection("openfle_fields").updateOne(
+                            new Document("_id", "default/account.secret"),
+                            new Document("$set", new Document("phase", "TO_QUERYABLE")));
+                    assertThat(ctx.getBean(OpenFleHealthIndicator.class).health(true).getDetails().get("fields"))
+                            .isEqualTo(Map.of("account.secret", Map.of("phase", "ALTERED", "registerEntry", "ALTERED",
+                                    "searchable", false, "configuredDiffers", false)));
                 });
     }
 
