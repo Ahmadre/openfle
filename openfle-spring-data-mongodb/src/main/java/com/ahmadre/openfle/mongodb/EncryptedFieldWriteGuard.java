@@ -6,6 +6,8 @@ package com.ahmadre.openfle.mongodb;
 
 import com.ahmadre.openfle.core.format.Envelope;
 import com.mongodb.client.ClientSession;
+import com.mongodb.client.DistinctIterable;
+import com.mongodb.client.FindIterable;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.MongoDatabase;
@@ -47,15 +49,15 @@ import org.springframework.cglib.proxy.InvocationHandler;
  * replacements, updates with operators, update pipelines, the filters of upserts and bulk writes. It does not check {@code runCommand},
  * aggregations with {@code $out} or {@code $merge}, or client-level bulk writes.
  *
- * <p>It also checks the conditions that the converter does not see: Spring Data does not resolve a path through a
- * map key ({@code byKind.mobile.phone}) to the property behind it, and passes a document or list given as such, not as
- * an object, to MongoDB as it is ({@code {byKind: {mobile: {phone: ...}}}}). In the filters of reads, counts, deletes
- * and updates and in the leading {@code $match} stages of aggregations, a condition on an encrypted field reached
- * through a map key may hold an OpenFLE value or {@code null}, compared with {@code $eq}, {@code $ne}, {@code $in} or
+ * <p>It also checks filters, which hold plaintext wherever Spring Data's converter did not see them: a path through a
+ * map key or a nested list, a document or list given as such, a query on a collection name only, a filter written
+ * for the driver. In the filters of reads, counts, deletes and updates, in filters set later with
+ * {@code filter(Bson)}, in array filters and in the leading {@code $match} stages of aggregations, a condition on an
+ * encrypted field may hold an OpenFLE value or {@code null}, compared with {@code $eq}, {@code $ne}, {@code $in} or
  * {@code $nin}, or ask for {@code $exists} or {@code $type}; a document or list compared as a whole may hold only
  * OpenFLE values or {@code null} at the paths of encrypted fields inside it; anything else ends in
- * {@link EncryptedFieldNotQueryableException} before the filter is sent. Conditions inside {@code $expr} are not
- * checked.
+ * {@link EncryptedFieldNotQueryableException} before the filter is sent. Conditions inside {@code $expr},
+ * {@code $text} and {@code $where} are not checked.
  *
  * <p>{@link #guard(MongoClient)} wraps a client so that every collection obtained from it checks its writes. The
  * Spring Boot starter does that for the application's {@code MongoClient}. Thread-safe.
@@ -169,30 +171,90 @@ public final class EncryptedFieldWriteGuard {
     }
 
     /**
-     * Checks the conditions of a filter that reach an encrypted field through a map key.
+     * Checks the conditions of a filter on encrypted fields. Spring Data hands the driver a converted filter, in
+     * which a condition on an encrypted field holds only OpenFLE values; anything else was not converted: a path
+     * through a map key or a nested list, a document or list given as such, a filter on a collection name only, a
+     * filter written for the driver.
      *
      * @param collection the collection queried
      * @param filter the filter of a read, count, delete or update
-     * @throws EncryptedFieldNotQueryableException if such a condition compares the field with something other than
-     *     an OpenFLE value or {@code null}, or uses an operator the field does not support
+     * @throws EncryptedFieldNotQueryableException if a condition compares an encrypted field with something other
+     *     than an OpenFLE value or {@code null}, or uses an operator the field does not support
      */
     public void checkFilter(String collection, BsonDocument filter) {
         List<Target> targets = targets(collection);
         if (!targets.isEmpty()) {
-            List<Scoped> scoped = new ArrayList<>();
-            for (Target target : targets) {
-                scoped.add(new Scoped(target, target.segments(), false));
-            }
-            conditions(scoped, filter);
+            conditions(scopedAll(targets), filter);
         }
     }
 
     /**
-     * An encrypted field and the rest of its path, relative to the document a condition applies to.
+     * Checks the array filters of an update. Spring Data does not convert them. A filter on identifier {@code c}
+     * applies to the elements the update names with {@code $[c]}.
      *
-     * @param viaMapKey whether the path so far went through a map key
+     * @param collection the collection written to
+     * @param update the update with operators
+     * @param arrayFilters the array filters
+     * @throws EncryptedFieldNotQueryableException if an array filter compares an encrypted field with something
+     *     other than an OpenFLE value or {@code null}
      */
-    private record Scoped(Target target, List<String> segments, boolean viaMapKey) {
+    public void checkArrayFilters(String collection, BsonDocument update, List<BsonDocument> arrayFilters) {
+        List<Target> targets = targets(collection);
+        if (targets.isEmpty() || arrayFilters.isEmpty()) {
+            return;
+        }
+        Map<String, List<List<String>>> elements = new LinkedHashMap<>();
+        for (Map.Entry<String, BsonValue> operation : update.entrySet()) {
+            if (operation.getKey().startsWith("$") && operation.getValue().isDocument()) {
+                for (String path : operation.getValue().asDocument().keySet()) {
+                    List<String> segments = segments(path);
+                    for (int i = 0; i < segments.size(); i++) {
+                        String segment = segments.get(i);
+                        if (segment.startsWith("$[") && segment.endsWith("]") && segment.length() > 3) {
+                            elements.computeIfAbsent(segment.substring(2, segment.length() - 1),
+                                    id -> new ArrayList<>()).add(segments.subList(0, i));
+                        }
+                    }
+                }
+            }
+        }
+        for (BsonDocument filter : arrayFilters) {
+            arrayFilter(scopedAll(targets), elements, filter);
+        }
+    }
+
+    private void arrayFilter(List<Scoped> targets, Map<String, List<List<String>>> elements, BsonDocument filter) {
+        for (Map.Entry<String, BsonValue> condition : filter.entrySet()) {
+            String key = condition.getKey();
+            if (LOGICAL.contains(key)) {
+                if (condition.getValue().isArray()) {
+                    for (BsonValue part : condition.getValue().asArray()) {
+                        if (part.isDocument()) {
+                            arrayFilter(targets, elements, part.asDocument());
+                        }
+                    }
+                }
+                continue;
+            }
+            List<String> segments = segments(key);
+            for (List<String> prefix : elements.getOrDefault(segments.get(0), List.of())) {
+                List<String> path = new ArrayList<>(prefix);
+                path.addAll(segments.subList(1, segments.size()));
+                condition(targets, path, condition.getValue());
+            }
+        }
+    }
+
+    private static List<Scoped> scopedAll(List<Target> targets) {
+        List<Scoped> scoped = new ArrayList<>();
+        for (Target target : targets) {
+            scoped.add(new Scoped(target, target.segments()));
+        }
+        return scoped;
+    }
+
+    /** An encrypted field and the rest of its path, relative to the document a condition applies to. */
+    private record Scoped(Target target, List<String> segments) {
     }
 
     private void conditions(List<Scoped> targets, BsonDocument filter) {
@@ -210,22 +272,23 @@ public final class EncryptedFieldWriteGuard {
                 continue;
             }
             if (key.startsWith("$")) {
+                // $expr, $text, $where and $comment are not checked
                 continue;
             }
-            for (Scoped outer : targets) {
-                for (Relation relation : relations(segments(key), outer.segments())) {
-                    var scoped = new Scoped(outer.target(), outer.segments(),
-                            outer.viaMapKey() || relation.viaMapKey());
-                    if (!relation.inside() && !relation.remaining().isEmpty()) {
-                        // A document or list holding the field: Spring Data converts objects, but passes a document
-                        // or list given as such on unchanged, also on a path it resolves.
-                        above(scoped, value, relation.remaining());
-                    } else if (scoped.viaMapKey()) {
-                        if (relation.inside()) {
-                            throw notQueryable(scoped, "a path inside the field");
-                        }
-                        operand(scoped, value);
-                    }
+            condition(targets, segments(key), value);
+        }
+    }
+
+    private void condition(List<Scoped> targets, List<String> path, BsonValue value) {
+        for (Scoped outer : targets) {
+            for (Relation relation : relations(path, outer.segments())) {
+                if (relation.inside()) {
+                    throw notQueryable(outer, "a path inside the field");
+                }
+                if (relation.remaining().isEmpty()) {
+                    operand(outer, value);
+                } else {
+                    above(outer, value, relation.remaining());
                 }
             }
         }
@@ -254,7 +317,7 @@ public final class EncryptedFieldWriteGuard {
                     }
                 }
                 case "$not" -> operand(scoped, argument);
-                default -> throw notQueryable(scoped, name);
+                default -> throw notQueryable(scoped, name.startsWith("$") ? name : "$eq");
             }
         }
     }
@@ -274,28 +337,55 @@ public final class EncryptedFieldWriteGuard {
             literal(scoped, value, remaining);
             return;
         }
-        for (Map.Entry<String, BsonValue> operator : value.asDocument().entrySet()) {
+        BsonDocument document = value.asDocument();
+        if (document.keySet().stream().anyMatch(key -> !key.startsWith("$"))) {
+            // operators mixed with fields: whatever MongoDB makes of it, the fields are sent as they are
+            literal(scoped, document, remaining);
+        }
+        for (Map.Entry<String, BsonValue> operator : document.entrySet()) {
             BsonValue argument = operator.getValue();
             switch (operator.getKey()) {
                 case "$exists", "$type", "$size" -> {
                     // says nothing about the encrypted value
                 }
-                case "$elemMatch" -> {
-                    if (argument.isDocument()) {
-                        conditions(List.of(new Scoped(scoped.target(), remaining, scoped.viaMapKey())),
-                                argument.asDocument());
+                case "$elemMatch" -> elemMatch(scoped, argument, remaining);
+                case "$not" -> above(scoped, argument, remaining);
+                default -> {
+                    if (operator.getKey().startsWith("$")) {
+                        literal(scoped, argument, remaining);
                     }
                 }
-                case "$not" -> above(scoped, argument, remaining);
-                default -> literal(scoped, argument, remaining);
             }
         }
     }
 
-    /** A literal document, list or value compared as a whole: the encrypted field in it must hold OpenFLE values. */
+    /** The conditions on the fields of an element, and the operators on the element as a whole. */
+    private void elemMatch(Scoped scoped, BsonValue argument, List<String> remaining) {
+        if (!argument.isDocument()) {
+            literal(scoped, argument, remaining);
+            return;
+        }
+        BsonDocument fields = new BsonDocument();
+        BsonDocument operators = new BsonDocument();
+        argument.asDocument().forEach((key, value) ->
+                (key.startsWith("$") && !LOGICAL.contains(key) ? operators : fields).put(key, value));
+        conditions(List.of(new Scoped(scoped.target(), remaining)), fields);
+        if (!operators.isEmpty()) {
+            above(scoped, operators, remaining);
+        }
+    }
+
+    /**
+     * A literal document, list or value compared as a whole: the encrypted field in it must hold OpenFLE values.
+     * Operators inside it are looked through, so nothing that reaches the encrypted field's path is missed.
+     */
     private void literal(Scoped scoped, BsonValue value, List<String> remaining) {
         if (remaining.isEmpty()) {
-            compared(scoped, "$eq", value);
+            if (value.isDocument() && isExpression(value)) {
+                operand(scoped, value);
+            } else {
+                compared(scoped, "$eq", value);
+            }
             return;
         }
         if (value.isArray()) {
@@ -307,15 +397,16 @@ public final class EncryptedFieldWriteGuard {
         if (!value.isDocument()) {
             return;
         }
-        String segment = remaining.get(0);
-        List<String> rest = remaining.subList(1, remaining.size());
-        BsonDocument document = value.asDocument();
-        if (segment.equals(EncryptedFieldLocation.MAP_KEYS)) {
-            for (BsonValue entry : document.values()) {
-                literal(scoped, entry, rest);
+        for (Map.Entry<String, BsonValue> entry : value.asDocument().entrySet()) {
+            if (entry.getKey().startsWith("$")) {
+                literal(scoped, entry.getValue(), remaining);
+                continue;
             }
-        } else if (document.containsKey(segment)) {
-            literal(scoped, document.get(segment), rest);
+            for (Relation relation : relations(segments(entry.getKey()), remaining)) {
+                if (!relation.inside()) {
+                    literal(scoped, entry.getValue(), relation.remaining());
+                }
+            }
         }
     }
 
@@ -383,18 +474,31 @@ public final class EncryptedFieldWriteGuard {
             if (key.startsWith("$")) {
                 continue;
             }
-            if (isExpression(value)) {
-                value = value.asDocument().get("$eq");
-                if (value == null) {
-                    continue;
+            List<BsonValue> copied = new ArrayList<>();
+            if (!isExpression(value)) {
+                copied.add(value);
+            } else if (value.isDocument()) {
+                // MongoDB copies $eq into the new document, and a $in or $all with one element; every element of
+                // them is checked, whatever their number
+                for (String operator : List.of("$eq", "$in", "$all")) {
+                    BsonValue argument = value.asDocument().get(operator);
+                    if (argument != null) {
+                        if (operator.equals("$eq") || !argument.isArray()) {
+                            copied.add(argument);
+                        } else {
+                            copied.addAll(argument.asArray().getValues());
+                        }
+                    }
                 }
             }
-            for (Target target : targets) {
-                for (Relation relation : relations(segments(key), target.segments())) {
-                    if (relation.inside()) {
-                        throw new UnencryptedWriteException(collection, target.location());
+            for (BsonValue one : copied) {
+                for (Target target : targets) {
+                    for (Relation relation : relations(segments(key), target.segments())) {
+                        if (relation.inside()) {
+                            throw new UnencryptedWriteException(collection, target.location());
+                        }
+                        walk(collection, target, one, relation.remaining(), false);
                     }
-                    walk(collection, target, value, relation.remaining(), false);
                 }
             }
         }
@@ -579,6 +683,10 @@ public final class EncryptedFieldWriteGuard {
     }
 
     private <T> T proxy(Class<T> type, T target, Check check) {
+        return proxy(type, target, check, null, null);
+    }
+
+    private <T> T proxy(Class<T> type, T target, Check check, String collection, CodecRegistry registry) {
         Enhancer enhancer = new Enhancer();
         enhancer.setInterfaces(new Class<?>[] {type, Guarded.class});
         enhancer.setClassLoader(EncryptedFieldWriteGuard.class.getClassLoader());
@@ -588,7 +696,7 @@ public final class EncryptedFieldWriteGuard {
         enhancer.setCallback((InvocationHandler) (proxy, method, args) -> {
             check.before(method, args);
             try {
-                return guarded(method.invoke(target, args));
+                return guarded(method.invoke(target, args), collection, registry);
             } catch (InvocationTargetException e) {
                 throw e.getCause();
             }
@@ -596,17 +704,33 @@ public final class EncryptedFieldWriteGuard {
         return type.cast(enhancer.create());
     }
 
-    private Object guarded(Object result) {
+    private Object guarded(Object result, String collection, CodecRegistry registry) {
         if (result == null || result instanceof Guarded) {
             return result;
         }
-        if (result instanceof MongoCollection<?> collection) {
-            return guardCollection(collection);
+        if (collection != null && result instanceof FindIterable<?> find) {
+            return proxy(FindIterable.class, find, filterCheck(collection, registry), collection, registry);
+        }
+        if (collection != null && result instanceof DistinctIterable<?> distinct) {
+            return proxy(DistinctIterable.class, distinct, filterCheck(collection, registry), collection, registry);
+        }
+        if (result instanceof MongoCollection<?> other) {
+            return guardCollection(other);
         }
         if (result instanceof MongoDatabase database) {
             return proxy(MongoDatabase.class, database, NONE);
         }
         return result;
+    }
+
+    /** A filter set on a find or distinct after the call, with {@code filter(Bson)}. */
+    private Check filterCheck(String collection, CodecRegistry registry) {
+        return (method, args) -> {
+            if (method.getName().equals("filter") && args != null && args.length == 1 && args[0] instanceof Bson filter
+                    && !targets(collection).isEmpty()) {
+                checkFilter(collection, bson(filter, registry));
+            }
+        };
     }
 
     private MongoCollection<?> guardCollection(MongoCollection<?> collection) {
@@ -629,6 +753,9 @@ public final class EncryptedFieldWriteGuard {
                         checkUpsertFilter(name, bson(args[first], registry));
                     }
                     checkAnyUpdate(name, args[first + 1], registry);
+                    if (args.length > first + 2) {
+                        checkArrayFilters(name, args[first + 1], arrayFiltersOf(args[first + 2]), registry);
+                    }
                 }
                 case "replaceOne", "findOneAndReplace" -> checkDocument(name, bson(args[first + 1], registry));
                 case "bulkWrite" -> {
@@ -641,7 +768,7 @@ public final class EncryptedFieldWriteGuard {
                 }
             }
             checkReadFilter(name, method.getName(), args, first, registry);
-        });
+        }, name, registry);
     }
 
     private void checkReadFilter(String name, String method, Object[] args, int first, CodecRegistry registry) {
@@ -719,13 +846,37 @@ public final class EncryptedFieldWriteGuard {
             }
             checkAnyUpdate(name, update.getUpdate() != null ? update.getUpdate() : update.getUpdatePipeline(),
                     registry);
+            checkArrayFilters(name, update.getUpdate(), update.getOptions().getArrayFilters(), registry);
         } else if (model instanceof UpdateManyModel<?> update) {
             if (update.getOptions().isUpsert()) {
                 checkUpsertFilter(name, bson(update.getFilter(), registry));
             }
             checkAnyUpdate(name, update.getUpdate() != null ? update.getUpdate() : update.getUpdatePipeline(),
                     registry);
+            checkArrayFilters(name, update.getUpdate(), update.getOptions().getArrayFilters(), registry);
         }
+    }
+
+    private static List<? extends Bson> arrayFiltersOf(Object options) {
+        if (options instanceof UpdateOptions update && update.getArrayFilters() != null) {
+            return update.getArrayFilters();
+        }
+        if (options instanceof FindOneAndUpdateOptions findAndUpdate && findAndUpdate.getArrayFilters() != null) {
+            return findAndUpdate.getArrayFilters();
+        }
+        return List.of();
+    }
+
+    private void checkArrayFilters(String name, Object update, List<? extends Bson> arrayFilters,
+            CodecRegistry registry) {
+        if (arrayFilters == null || arrayFilters.isEmpty() || update == null || update instanceof List<?>) {
+            return;
+        }
+        List<BsonDocument> filters = new ArrayList<>();
+        for (Bson filter : arrayFilters) {
+            filters.add(bson(filter, registry));
+        }
+        checkArrayFilters(name, bson(update, registry), filters);
     }
 
     private static boolean isUpsert(Object options) {

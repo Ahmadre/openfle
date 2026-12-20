@@ -31,7 +31,9 @@ import org.bson.types.Binary;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import com.mongodb.client.MongoClient;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.mongodb.core.SimpleMongoClientDatabaseFactory;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -48,6 +50,9 @@ class FieldMigratorIntegrationTest extends MongoIntegrationTest {
 
     @Autowired
     MongoDatabaseFactory databaseFactory;
+
+    @Autowired
+    MongoClient mongoClient;
 
     @Autowired
     MongoMappingContext mappingContext;
@@ -89,6 +94,27 @@ class FieldMigratorIntegrationTest extends MongoIntegrationTest {
         assertThat(migrator.countPlaintext()).isZero();
         assertThat(migrator.run().byField().values())
                 .allMatch(c -> c.encrypted() + c.converted() + c.reencrypted() + c.skipped() + c.failed() == 0);
+    }
+
+    @Test
+    void run_throughAGuardedClient_encryptsPlaintextOnRootNestedAndListFields() {
+        raw().insertOne(new Document("_id", "g1").append("secret", "plain").append("profile", new Document("note", "n"))
+                .append("devices", List.of(new Document("token", "t1"), new Document("token", "t2"))));
+        mappingContext.getPersistentEntity(Account.class);
+        var locations = new EncryptedFieldScanner().scan(mappingContext).stream()
+                .filter(location -> location.collection().equals("accounts")).toList();
+        MongoClient guarded = new EncryptedFieldWriteGuard(() -> locations).guard(mongoClient);
+        var guardedMigrator = new FieldMigrator(
+                new SimpleMongoClientDatabaseFactory(guarded, databaseFactory.getMongoDatabase().getName()),
+                locations, encryptor, legacyReaders, 200, PlaintextRead.ACCEPT);
+
+        MigrationReport report = guardedMigrator.run();
+
+        assertThat(report.byField().get("account.secret").encrypted()).isEqualTo(1);
+        assertThat(report.byField().get("profile.note").encrypted()).isEqualTo(1);
+        assertThat(report.byField().get("device.token").encrypted()).isEqualTo(2);
+        assertThat(report.byField().values()).allMatch(c -> c.skipped() + c.failed() == 0);
+        assertThat(template.findById("g1", Account.class).getProfile().getNote()).isEqualTo("n");
     }
 
     @Test

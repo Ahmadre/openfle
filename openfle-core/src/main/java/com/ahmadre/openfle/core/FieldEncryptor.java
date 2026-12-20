@@ -22,6 +22,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -337,11 +338,9 @@ public final class FieldEncryptor {
             throw new MalformedEnvelopeException("Field " + context.name() + " holds a value of type "
                     + envelope.type() + " where " + expected + " is expected");
         }
-        DataKeys.Resolved key = keys.byId(envelope.keyId());
-        String scope = keys.scopeOf(envelope.keyId());
-        if (!scope.equals(context.keyScope()) && !scope.equals(context.keyScope() + FieldContext.QUERYABLE_SUFFIX)) {
-            throw authenticationFailed(context, envelope);
-        }
+        DataKeys.Resolved key = keys.byId(envelope.keyId(),
+                        Set.of(context.keyScope(), context.keyScope() + FieldContext.QUERYABLE_SUFFIX))
+                .orElseThrow(() -> authenticationFailed(context, envelope));
         try {
             return key.aead().open(envelope.nonce(), envelope.ciphertext(), aad(envelope.header(), context));
         } catch (AuthenticationFailedException e) {

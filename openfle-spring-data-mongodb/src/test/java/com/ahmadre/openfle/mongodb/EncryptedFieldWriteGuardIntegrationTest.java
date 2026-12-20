@@ -5,6 +5,8 @@
 package com.ahmadre.openfle.mongodb;
 
 import static com.mongodb.client.model.Filters.eq;
+import static com.mongodb.client.model.Filters.in;
+import static com.mongodb.client.model.Filters.type;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -19,12 +21,14 @@ import com.mongodb.client.MongoDatabase;
 import com.mongodb.client.model.FindOneAndUpdateOptions;
 import com.mongodb.client.model.InsertOneModel;
 import com.mongodb.client.model.ReplaceOptions;
+import com.mongodb.client.model.UpdateManyModel;
 import com.mongodb.client.model.UpdateOneModel;
 import com.mongodb.client.model.UpdateOptions;
 import com.mongodb.client.model.Updates;
 import java.util.List;
 import java.util.UUID;
 import org.bson.BsonDocument;
+import org.bson.BsonType;
 import org.bson.Document;
 import org.bson.types.Binary;
 import org.junit.jupiter.api.AfterEach;
@@ -94,10 +98,35 @@ class EncryptedFieldWriteGuardIntegrationTest {
         assertThatThrownBy(() -> accounts.bulkWrite(List.of(new UpdateOneModel<>(eq("secret", "plain"),
                 Updates.set("name", "x"), upsert)))).isInstanceOf(UnencryptedWriteException.class);
 
-        accounts.updateOne(eq("secret", "plain"), Updates.set("name", "x"));
+        assertThatThrownBy(() -> accounts.updateOne(eq("secret", "plain"), Updates.set("name", "x")))
+                .isInstanceOf(EncryptedFieldNotQueryableException.class);
+        assertThatThrownBy(() -> accounts.updateOne(in("secret", "plain"), Updates.set("name", "x"), upsert))
+                .isInstanceOf(UnencryptedWriteException.class);
         accounts.updateOne(eq("_id", "g"), Updates.set("name", "x"), upsert);
         assertThat(accounts.countDocuments()).isEqualTo(2);
-        assertThat(accounts.countDocuments(eq("secret", "plain"))).isZero();
+        assertThat(accounts.countDocuments(type("secret", BsonType.STRING))).isZero();
+    }
+
+    @Test
+    void filtersSetLater_andArrayFilters_areChecked_beforeAnythingIsSent() {
+        assertThatThrownBy(() -> accounts.find().filter(eq("secret", "plain")).first())
+                .isInstanceOf(EncryptedFieldNotQueryableException.class);
+        assertThatThrownBy(() -> accounts.find().sort(new Document("_id", 1)).filter(eq("profile.note", "plain"))
+                .first()).isInstanceOf(EncryptedFieldNotQueryableException.class);
+        assertThatThrownBy(() -> accounts.distinct("name", String.class).filter(eq("secret", "plain")).first())
+                .isInstanceOf(EncryptedFieldNotQueryableException.class);
+        assertThatThrownBy(() -> accounts.updateMany(new Document(), Updates.set("devices.$[d].token", null),
+                new UpdateOptions().arrayFilters(List.of(eq("d.token", "plain")))))
+                .isInstanceOf(EncryptedFieldNotQueryableException.class);
+        assertThatThrownBy(() -> accounts.findOneAndUpdate(new Document(), Updates.set("devices.$[d].token", null),
+                new FindOneAndUpdateOptions().arrayFilters(List.of(eq("d.token", "plain")))))
+                .isInstanceOf(EncryptedFieldNotQueryableException.class);
+        assertThatThrownBy(() -> accounts.bulkWrite(List.of(new UpdateManyModel<>(new Document(),
+                Updates.set("devices.$[d].token", null),
+                new UpdateOptions().arrayFilters(List.of(eq("d.token", "plain")))))))
+                .isInstanceOf(EncryptedFieldNotQueryableException.class);
+
+        assertThat(accounts.find().filter(eq("name", "x")).first()).isNull();
     }
 
     @Test

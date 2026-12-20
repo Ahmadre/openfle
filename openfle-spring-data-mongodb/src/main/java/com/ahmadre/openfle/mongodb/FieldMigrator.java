@@ -42,6 +42,7 @@ import org.bson.BsonArray;
 import org.bson.BsonBinary;
 import org.bson.BsonBinarySubType;
 import org.bson.BsonDocument;
+import org.bson.BsonString;
 import org.bson.BsonValue;
 import org.bson.conversions.Bson;
 import org.bson.types.Binary;
@@ -315,7 +316,7 @@ public final class FieldMigrator {
                         beforeWrite.accept(collectionName, id);
                         int moveTo = -1;
                         try {
-                            if (collection.updateOne(and(eq("_id", id), eq(top, original)),
+                            if (collection.updateOne(and(eq("_id", id), unchanged(top, original)),
                                     Updates.set(top, updated)).getMatchedCount() != 1) {
                                 moveTo = SKIPPED;
                             }
@@ -537,7 +538,16 @@ public final class FieldMigrator {
                 .cursor();
     }
 
-    private MongoCollection<BsonDocument> collection(String name) {
+    /**
+     * Matches a document whose field still holds the value read, compared as a whole. Written with {@code $expr}, so
+     * that a guarded client lets the old value through: it is what is stored, plaintext included.
+     */
+    private static Bson unchanged(String top, BsonValue original) {
+        return new BsonDocument("$expr", new BsonDocument("$eq",
+                new BsonArray(List.of(new BsonString("$" + top), new BsonDocument("$literal", original)))));
+    }
+
+        private MongoCollection<BsonDocument> collection(String name) {
         return databaseFactory.getMongoDatabase().getCollection(name, BsonDocument.class);
     }
 

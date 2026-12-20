@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.convert.MongoCustomConversions;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 import org.springframework.data.mongodb.core.mapping.FieldName;
@@ -81,9 +82,42 @@ class EncryptedFieldScannerTest {
                 .isInstanceOf(FieldEncryptionConfigurationException.class)
                 .hasMessageContaining(DottedContainer.class.getName() + ".device")
                 .hasMessageContaining(Device.class.getName() + ".token");
-        assertThatThrownBy(() -> scanner.scan(context(DottedPrefix.class)))
+        assertThatThrownBy(() -> scanner.scan(context(DottedPrefixBeforeKey.class)))
                 .isInstanceOf(FieldEncryptionConfigurationException.class)
-                .hasMessageContaining(DottedPrefix.class.getName() + ".insurance");
+                .hasMessageContaining(KeyNamed.class.getName() + ".number");
+        assertThatThrownBy(() -> scanner.scan(context(Star.class)))
+                .isInstanceOf(FieldEncryptionConfigurationException.class)
+                .hasMessageContaining(Star.class.getName() + ".secret");
+        assertThatThrownBy(() -> scanner.scan(context(Dollar.class)))
+                .isInstanceOf(FieldEncryptionConfigurationException.class)
+                .hasMessageContaining(Dollar.class.getName() + ".device");
+    }
+
+    @Test
+    void scan_followsAnUnwrappedPrefixWithADot_asThePathSpringDataStoresItUnder() {
+        assertThat(scanner.scan(context(DottedPrefix.class)))
+                .extracting(EncryptedFieldLocation::path)
+                .containsExactly("ins.number");
+    }
+
+    @Test
+    void scan_resolvesTheTypeArgumentsOfAGenericHolder() {
+        assertThat(scanner.scan(context(Generic.class)))
+                .extracting(EncryptedFieldLocation::path, EncryptedFieldLocation::owner)
+                .containsExactly(tuple("box.value.token", Device.class), tuple("boxes.value.token", Device.class));
+    }
+
+    @Test
+    void scan_ofDocumentsWithTypesThatSpringDataStoresAsSimpleValues_doesNotTurnThemIntoEntities() {
+        var conversions = new MongoCustomConversions(List.of());
+        var context = new MongoMappingContext();
+        context.setSimpleTypeHolder(conversions.getSimpleTypeHolder());
+        context.setInitialEntitySet(Set.of(WithJdkValues.class));
+        context.initialize();
+        int before = context.getPersistentEntities().size();
+
+        assertThat(scanner.scan(context)).extracting(EncryptedFieldLocation::path).containsExactly("secret");
+        assertThat(context.getPersistentEntities()).hasSize(before);
     }
 
     @Test
@@ -215,6 +249,73 @@ class EncryptedFieldScannerTest {
 
         @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL, prefix = "ins.")
         Insurance insurance;
+    }
+
+    @Document("dottedPrefixBeforeKey")
+    static class DottedPrefixBeforeKey {
+        @Id
+        String id;
+
+        @Unwrapped(onEmpty = Unwrapped.OnEmpty.USE_NULL, prefix = "ins.")
+        KeyNamed insurance;
+    }
+
+    static class KeyNamed {
+        @Field(name = "number", nameType = FieldName.Type.KEY)
+        @EncryptedField("insurance.number")
+        String number;
+    }
+
+    @Document("star")
+    static class Star {
+        @Id
+        String id;
+
+        @Field("*")
+        @EncryptedField("star.secret")
+        String secret;
+    }
+
+    @Document("dollar")
+    static class Dollar {
+        @Id
+        String id;
+
+        @Field("$device")
+        Device device;
+    }
+
+    static class Box<T> {
+        T value;
+    }
+
+    @Document("generic")
+    static class Generic {
+        @Id
+        String id;
+
+        Box<Device> box;
+
+        List<Box<Device>> boxes;
+    }
+
+    @Document("jdk")
+    static class WithJdkValues {
+        @Id
+        String id;
+
+        @EncryptedField("jdk.secret")
+        String secret;
+
+        java.net.URI website;
+
+        java.net.URL feed;
+
+        java.util.Currency currency;
+
+        java.util.concurrent.atomic.AtomicLong counter;
+
+        List<java.util.Currency> currencies;
     }
 
     @Document("dottedPath")

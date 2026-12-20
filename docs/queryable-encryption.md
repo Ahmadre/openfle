@@ -77,8 +77,10 @@ Some ways of writing do not pass Spring Data's converter: aggregation updates, `
 updates through map keys, and methods that take a collection name. Plaintext written that way is
 refused when it is read and is found by no search.
 
-Conditions on a queryable field below a map (`byKind.mobile.phone`) are not converted by Spring
-Data. The write guard refuses such queries; without the guard the operand would be sent as it is.
+Conditions on a queryable field below a map (`byKind.mobile.phone`) or below a nested list, a
+document or list given as such (`where("byKind").is(new Document(...))`) and queries that name only
+a collection are not converted by Spring Data. The write guard refuses such queries; without the
+guard the operand would be sent as it is.
 
 ## Indexes and paging
 

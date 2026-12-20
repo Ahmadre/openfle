@@ -155,8 +155,13 @@ MongoDB, it looks at every insert, replacement, update, update pipeline and bulk
 filter of an upsert, whose equality conditions MongoDB copies into the new document. It uses the
 field names as stored: `@Field` names, the prefixes of `@Unwrapped`, map keys and array positions.
 At an encrypted field it lets through an OpenFLE value, `null` and `$unset`, `$pull`, `$pullAll`
-and `$pop`. Anything else ends in `UnencryptedWriteException`, before the write. It does not see
-`runCommand`, aggregations with `$out` or `$merge`, or client-level bulk writes.
+and `$pop`. Anything else ends in `UnencryptedWriteException`, before the write. It also checks the
+filters of reads, counts, deletes and updates, array filters and the leading `$match` stages of
+aggregations: a condition on an encrypted field may hold only OpenFLE values or `null`, which is
+what Spring Data's converter produces. A filter that Spring Data did not convert, for example one
+written for the driver or a document given as such, ends in `EncryptedFieldNotQueryableException`
+before it is sent. It does not see `runCommand`, aggregations with `$out` or `$merge`,
+client-level bulk writes, or conditions inside `$expr`, `$text` and `$where`.
 `openfle.write-guard=false` turns it off. For a client of your own, wrap it with
 `new EncryptedFieldWriteGuard(locations).guard(client)`.
 

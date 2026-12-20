@@ -229,16 +229,19 @@ public final class DataKeys {
     }
 
     /**
-     * Returns the scope of a key. The scope is bound into the wrapping of the key, so changing it in the key store
-     * makes the key fail to unwrap.
+     * Returns a key by its id if it belongs to one of the given scopes. The scope is bound into the wrapping of the
+     * key, so changing it in the key store makes the key fail to unwrap.
      *
      * @param id the key id from a value
-     * @return the key scope
+     * @param scopes the scopes the key may belong to
+     * @return the key, or empty if it belongs to another scope
      * @throws UnknownDataKeyException if the store has no such key
      * @throws RevokedDataKeyException if the configuration revokes the key
      */
-    public String scopeOf(UUID id) {
-        return unwrapped(id).scope();
+    public Optional<Resolved> byId(UUID id, Set<String> scopes) {
+        Objects.requireNonNull(scopes, "scopes");
+        Unwrapped unwrapped = unwrapped(id);
+        return scopes.contains(unwrapped.scope()) ? Optional.of(unwrapped.key()) : Optional.empty();
     }
 
     private Unwrapped unwrapped(UUID id) {

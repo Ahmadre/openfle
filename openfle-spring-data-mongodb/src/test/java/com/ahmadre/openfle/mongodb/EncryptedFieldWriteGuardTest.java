@@ -166,10 +166,25 @@ class EncryptedFieldWriteGuardTest {
                 "{'byKind.mobile': {'$in': [{'kind': 'm', 'phone': 'plain'}]}}",
                 "{'byKind.mobile.phone.inner': 'plain'}", "{'byKind': {'mobile': {'phone': 'plain'}}}",
                 "{'byKind': {'$in': [{'mobile': {'phone': 'plain'}}]}}", "{'contacts': [{'phone': 'plain'}]}",
-                "{'contacts': {'$all': [{'kind': 'm', 'phone': 'plain'}]}}")) {
+                "{'contacts': {'$all': [{'kind': 'm', 'phone': 'plain'}]}}",
+                "{'contacts.phone': 'plain'}", "{'contacts': {'$elemMatch': {'phone': 'plain'}}}",
+                "{'contacts': {'$all': [{'$elemMatch': {'phone': 'plain'}}]}}",
+                "{'contacts': {'$elemMatch': {'$eq': {'phone': 'plain'}}}}",
+                "{'contacts': {'$not': {'$elemMatch': {'$in': [{'phone': 'plain'}]}}}}",
+                "{'byKind.mobile': {'$elemMatch': {'$eq': {'phone': 'plain'}}}}",
+                "{'contacts': {'kind': 'm', '$comment': 'x', 'phone': 'plain'}}",
+                "{'byKind': {'mobile.phone': 'plain'}}",
+                "{'byKind': {'$eq': {'mobile': {'$elemMatch': {'phone': 'plain'}}}}}")) {
             assertThatThrownBy(() -> members.checkFilter("members", doc(filter))).as(filter)
                     .isInstanceOf(EncryptedFieldNotQueryableException.class)
                     .hasMessageContaining("contact.phone")
+                    .hasMessageNotContaining("plain");
+        }
+        for (String filter : List.of("{'email': 'plain'}", "{'email': {'$in': ['plain']}}",
+                "{'email': {'$regex': 'pl'}}", "{'email.inner': 'x'}")) {
+            assertThatThrownBy(() -> members.checkFilter("members", doc(filter))).as(filter)
+                    .isInstanceOf(EncryptedFieldNotQueryableException.class)
+                    .hasMessageContaining("member.email")
                     .hasMessageNotContaining("plain");
         }
         assertThatThrownBy(() -> members.checkFilter("members", doc("{'address': {'zip': 'plain'}}")))
@@ -183,7 +198,7 @@ class EncryptedFieldWriteGuardTest {
     }
 
     @Test
-    void filter_withOpenFleValuesNullAndExistence_passes_andConditionsOnTheFieldItselfAreLeftToTheConverter() {
+    void filter_withOpenFleValuesNullAndExistence_passes() {
         var members = membersGuard();
         for (String filter : List.of("{'byKind.mobile.phone': " + BIN + "}", "{'byKind.mobile.phone': null}",
                 "{'byKind.mobile.phone': {'$eq': " + BIN + "}}", "{'byKind.mobile.phone': {'$ne': null}}",
@@ -192,13 +207,47 @@ class EncryptedFieldWriteGuardTest {
                 "{'byKind.mobile.phone': {'$not': {'$in': [" + BIN + "]}}}", "{'byKind.mobile': {'phone': " + BIN + "}}",
                 "{'byKind.mobile': {'$exists': true}}", "{'byKind': {'mobile': {'phone': " + BIN + "}}}",
                 "{'byKind': {'$exists': true}}", "{'contacts': {'$size': 2}}", "{'contacts': [{'phone': " + BIN + "}]}",
-                "{'address': {'zip': null}}", "{'contacts': {'$elemMatch': {'phone': 'plain'}}}",
-                "{'email': 'plain'}", "{'contacts.phone': 'plain'}", "{'_id': 'm1', 'tenant': 'plain'}",
+                "{'address': {'zip': null}}", "{'contacts': {'$elemMatch': {'phone': " + BIN + "}}}",
+                "{'email': " + BIN + "}", "{'contacts.phone': {'$in': [" + BIN + "]}}",
+                "{'_id': 'm1', 'tenant': 'plain'}", "{'contacts': {'$elemMatch': {'kind': 'mobile'}}}",
+                "{'contacts': {'$all': [{'$elemMatch': {'phone': {'$exists': true}}}]}}",
                 "{'$expr': {'$eq': ['$byKind.mobile.phone', 'plain']}}")) {
             assertThatCode(() -> members.checkFilter("members", doc(filter))).as(filter)
                     .doesNotThrowAnyException();
         }
         assertThatCode(() -> members.checkFilter("elsewhere", doc("{'byKind.mobile.phone': 'plain'}")))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void arrayFilters_areCheckedAtThePathsTheUpdateNamesWithTheirIdentifier() {
+        var members = membersGuard();
+        BsonDocument update = doc("{'$set': {'contacts.$[c].kind': 'x'}}");
+
+        for (String filter : List.of("{'c.phone': 'plain'}", "{'c': {'phone': 'plain'}}",
+                "{'c.phone': {'$in': ['plain']}}", "{'$or': [{'c.kind': 'k'}, {'c.phone': 'plain'}]}")) {
+            assertThatThrownBy(() -> members.checkArrayFilters("members", update, List.of(doc(filter)))).as(filter)
+                    .isInstanceOf(EncryptedFieldNotQueryableException.class)
+                    .hasMessageContaining("contact.phone")
+                    .hasMessageNotContaining("plain");
+        }
+        for (String filter : List.of("{'c.phone': " + BIN + "}", "{'c.kind': 'plain'}", "{'other.phone': 'plain'}",
+                "{'c.phone': {'$exists': true}}")) {
+            assertThatCode(() -> members.checkArrayFilters("members", update, List.of(doc(filter)))).as(filter)
+                    .doesNotThrowAnyException();
+        }
+    }
+
+    @Test
+    void upsertFilter_withInOrAll_isRefused_whenAnElementIsUnencrypted() {
+        var members = membersGuard();
+        for (String filter : List.of("{'email': {'$in': ['plain']}}", "{'email': {'$all': ['plain']}}",
+                "{'email': {'$in': [" + BIN + ", 'plain']}}", "{'address': {'$in': [{'zip': 'plain'}]}}")) {
+            assertThatThrownBy(() -> members.checkUpsertFilter("members", doc(filter))).as(filter)
+                    .isInstanceOf(UnencryptedWriteException.class)
+                    .hasMessageNotContaining("plain");
+        }
+        assertThatCode(() -> members.checkUpsertFilter("members", doc("{'email': {'$in': [" + BIN + "]}}")))
                 .doesNotThrowAnyException();
     }
 

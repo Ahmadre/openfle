@@ -24,8 +24,9 @@ import org.springframework.data.mongodb.core.mapping.Unwrapped;
  * {@code Map<String, List<Device>>}. References to other documents are not followed. A type that refers to itself is
  * followed once: its encrypted fields are found where the type first appears.
  *
- * <p>A stored field name with a dot that is not a path ({@code @Field(name = "a.b", nameType = KEY)}) cannot be told
- * apart from a nested path, so it is refused on an encrypted field and on every field that leads to one.
+ * <p>A stored field name that cannot be told apart from a path is refused on an encrypted field and on every field
+ * that leads to one: a dot in a name stored as one key ({@code @Field(name = "a.b", nameType = KEY)}), a part
+ * {@code *} or a part starting with {@code $}.
  */
 public final class EncryptedFieldScanner {
 
@@ -51,11 +52,11 @@ public final class EncryptedFieldScanner {
      * @param prefix the path of the document that holds the entity's fields, empty for the root
      * @param namePrefix what Spring Data puts in front of every field name of the entity: the prefixes of the
      *     {@code @Unwrapped} properties that lead to it, empty otherwise
-     * @param dotted the first property on the way here whose stored name holds a dot that is not a path, or
+     * @param unclear the first property on the way here whose stored name cannot be told apart from a path, or
      *     {@code null}
      */
     private void walk(MongoMappingContext mappingContext, MongoPersistentEntity<?> entity, String collection,
-            String prefix, String namePrefix, String dotted, Set<Class<?>> onPath,
+            String prefix, String namePrefix, String unclear, Set<Class<?>> onPath,
             List<EncryptedFieldLocation> found) {
         entity.doWithProperties((PropertyHandler<MongoPersistentProperty>) property -> {
             if (property.isAssociation() || property.isDbReference() || property.isDocumentReference()) {
@@ -64,31 +65,31 @@ public final class EncryptedFieldScanner {
             if (property.isUnwrapped()) {
                 // An unwrapped type has no document of its own: its fields are stored next to this one's,
                 // each with the prefix from the annotation.
-                Class<?> unwrappedType = property.getTypeInformation().getRequiredActualType().getType();
+                TypeInformation<?> unwrappedType = property.getTypeInformation().getRequiredActualType();
                 MongoPersistentEntity<?> unwrapped = mappingContext.getPersistentEntity(unwrappedType);
                 Unwrapped annotation = property.findAnnotation(Unwrapped.class);
-                if (unwrapped != null && annotation != null && onPath.add(unwrappedType)) {
-                    String unwrappedDotted = dotted != null || !annotation.prefix().contains(".") ? dotted
-                            : describe(entity, property);
-                    walk(mappingContext, unwrapped, collection, prefix, namePrefix + annotation.prefix(),
-                            unwrappedDotted, onPath, found);
-                    onPath.remove(unwrappedType);
+                if (unwrapped != null && annotation != null && onPath.add(unwrappedType.getType())) {
+                    walk(mappingContext, unwrapped, collection, prefix, namePrefix + annotation.prefix(), unclear,
+                            onPath, found);
+                    onPath.remove(unwrappedType.getType());
                 }
                 return;
             }
             String name = namePrefix + property.getFieldName();
             String path = prefix.isEmpty() ? name : prefix + "." + name;
-            String here = dotted != null || !property.getFieldName().contains(".")
-                    || !property.getMongoField().getName().isKey() ? dotted : describe(entity, property);
+            String here = unclear != null || !isUnclear(name, property) ? unclear : describe(entity, property);
             EncryptedField annotation = property.findAnnotation(EncryptedField.class);
             if (annotation != null) {
                 if (here != null) {
                     throw new FieldEncryptionConfigurationException("@EncryptedField on " + describe(entity, property)
-                            + ": the stored name of " + here + " holds a dot that is not a path; give it a name"
-                            + " without a dot");
+                            + ": the stored name of " + here + " cannot be told apart from a path (a dot in a"
+                            + " name of type KEY, a part \"*\" or a part starting with \"$\"); rename it");
                 }
                 found.add(new EncryptedFieldLocation(collection, path, context(annotation, entity, property),
                         property.getType(), entity.getType(), property.getName()));
+                return;
+            }
+            if (!property.isEntity()) {
                 return;
             }
             // Lists, arrays and maps, also nested: a map adds a level of keys, a list or array does not.
@@ -104,18 +105,34 @@ public final class EncryptedFieldScanner {
                 }
                 type = element;
             }
-            Class<?> nestedType = type.getType();
-            if (onPath.contains(nestedType)) {
+            if (onPath.contains(type.getType())) {
                 return;
             }
-            MongoPersistentEntity<?> nested = mappingContext.getPersistentEntity(nestedType);
+            // By its type information, not its class, so that the type arguments of a generic type are known.
+            MongoPersistentEntity<?> nested = mappingContext.getPersistentEntity(type);
             if (nested == null) {
                 return;
             }
-            onPath.add(nestedType);
+            onPath.add(type.getType());
             walk(mappingContext, nested, collection, nestedPath, "", here, onPath, found);
-            onPath.remove(nestedType);
+            onPath.remove(type.getType());
         });
+    }
+
+    /**
+     * Whether a stored name could be read as another path: a dot in a name that Spring Data stores as one key, or a
+     * part that the guard and the migration read as "every map key" ({@code *}) or as an operator ({@code $...}).
+     */
+    private static boolean isUnclear(String name, MongoPersistentProperty property) {
+        if (name.contains(".") && property.getMongoField().getName().isKey()) {
+            return true;
+        }
+        for (String part : name.split("\\.", -1)) {
+            if (part.equals(EncryptedFieldLocation.MAP_KEYS) || part.startsWith("$")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String describe(MongoPersistentEntity<?> entity, MongoPersistentProperty property) {

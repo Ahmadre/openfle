@@ -335,6 +335,16 @@ class QueryableOperatorsIntegrationTest extends MongoIntegrationTest {
                         new Document("kind", "mobile").append("phone", "+49-170-5"),
                         new Document("kind", "home").append("phone", "+49-2151-5")))), Member.class));
 
+        refused(EncryptedFieldNotQueryableException.class, "member.email",
+                () -> template.find(query(where("email").is(E3)), Document.class, "members"));
+        refused(EncryptedFieldNotQueryableException.class, "member.email",
+                () -> template.aggregate(Aggregation.newAggregation(Aggregation.match(where("email").is(E3))),
+                        "members", Document.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.updateMulti(query(where("tenant").is("t0")),
+                        new Update().set("contacts.$[c].kind", "x").filterArray(where("c.phone").is("+49-170-4")),
+                        Member.class));
+
         allowed(List.of("m4"), () -> ids(template.find(query(where("byKind").is(Map.of("mobile",
                 new Member.Contact("mobile", "+49-170-4")))), Member.class)));
         allowed(List.of("m4"), () -> ids(template.find(query(where("byKind.mobile").is(
