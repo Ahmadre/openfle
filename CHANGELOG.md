@@ -6,6 +6,25 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- A value decrypts only with a data key of the field's key scope or of its queryable scope
+  (`<scope>/det`). Before, a value copied into a field with the same name and another key scope
+  decrypted there as well. New: `DataKeys.scopeOf(UUID)`.
+- `OpenBaoKeyEncryptor.wrap` checks the type of the Transit key before it sends a data key, as
+  `isCurrent` already did, so a key of another type is refused from the first data key on.
+- The application stops at startup if a stored field name on the way to an encrypted field holds a
+  dot that is not a path (`@Field(name = "a.b", nameType = KEY)`). Such a name cannot be told apart
+  from the nested path `a.b`.
+
+### Fixed
+
+- Encrypted fields inside nested lists and maps, such as `List<List<Device>>` or
+  `Map<String, List<Device>>`, are found at startup, migrated and covered by the write guard.
+- The write guard also checks a document or list compared as a whole in a filter, such as
+  `where("byKind").is(new Document(...))` or `where("contacts").is(List.of(new Document(...)))`.
+  Spring Data passes such values on unchanged; objects are converted as before.
+
 ## [1.2.2] - 2026-12-17
 
 ### Changed

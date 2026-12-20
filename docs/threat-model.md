@@ -18,7 +18,8 @@ only the database sees ciphertext; someone who controls the application sees eve
 - Changing an encrypted value unnoticed. Every value carries an authentication tag; a changed
   byte makes reading fail.
 - Copying an encrypted value into another field. The field name is part of the authenticated
-  data, so the value only decrypts in a field with the same name.
+  data, and a value decrypts only with a data key of the field's key scope, so it only decrypts in
+  a field with the same name and key scope.
 - Writing a plaintext value of one's choice into an encrypted field, as long as
   `openfle.plaintext-read=reject` (the default) is in effect. Reading fails on such a value, and
   the migration at startup leaves it as it is.
@@ -43,7 +44,8 @@ only the database sees ciphertext; someone who controls the application sees eve
 - Fields OpenFLE does not find: fields of an entity without `@Document`, fields of a subtype that
   a field does not declare, and fields below the first level of a type that contains itself. They
   are encrypted when Spring Data writes them, but not checked at startup, not migrated and not
-  covered by the write guard.
+  covered by the write guard. The same holds for documents that the application stores in a
+  collection other than the one of their `@Document` type (`insert(entity, "other")`).
 - Plaintext from before the migration. Backups, the oplog and the database's logs keep the values
   that were stored in plaintext. The migration filters each update on the value it read, so the
   server's slow query log or profiler can record that plaintext once more.

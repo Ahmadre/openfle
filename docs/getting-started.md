@@ -22,7 +22,7 @@ public record Customer(@Id String id, String name, @EncryptedField("customer.ema
 ```
 
 `String` and `byte[]` fields can be encrypted, on the document itself and in embedded documents,
-also inside lists and maps of embedded documents. Other types fail at startup.
+also inside lists and maps of embedded documents, nested ones included. Other types fail at startup.
 
 The value of the annotation is the field name. It goes into every encrypted value, and a value
 only decrypts under the same name. That is what stops someone from copying an encrypted value
@@ -98,6 +98,8 @@ The application stops with a message that names class and property if
 
 - an annotated field has another type than `String` or `byte[]`,
 - a field name or key scope breaks the character rule,
+- a stored field name on the way to an encrypted field holds a dot that is not a path
+  (`@Field(name = "a.b", nameType = KEY)`),
 - the same field name and key scope is queryable in one place and not in another,
 - Spring Data would not use the OpenFLE converter for an annotated field,
 - there are annotated fields but no master key,

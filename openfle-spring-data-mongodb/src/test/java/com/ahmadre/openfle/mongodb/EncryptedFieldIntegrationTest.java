@@ -62,6 +62,21 @@ class EncryptedFieldIntegrationTest extends MongoIntegrationTest {
     }
 
     @Test
+    void save_intoACollectionNamedByTheCaller_encryptsTheSame_andReadsBack() {
+        var other = template.getDb().getCollection("accounts_archive");
+        other.drop();
+        template.insert(new Account("c1", "s3cret-value"), "accounts_archive");
+        template.updateFirst(query(where("_id").is("c1")), new Update().set("secret", "new-value"), Account.class,
+                "accounts_archive");
+
+        Binary stored = other.find(eq("_id", "c1")).first().get("secret", Binary.class);
+        assertThat(stored.getType()).isEqualTo((byte) 0x80);
+        assertThat(new String(stored.getData(), ISO_8859_1)).doesNotContain("value");
+        assertThat(template.findById("c1", Account.class, "accounts_archive").getSecret()).isEqualTo("new-value");
+        other.drop();
+    }
+
+    @Test
     void findById_returnsThePlaintext() {
         template.save(new Account("a2", "s3cret-value"));
 

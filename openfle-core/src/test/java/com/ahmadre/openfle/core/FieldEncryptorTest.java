@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import com.ahmadre.openfle.core.format.Algorithm;
 import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.core.format.MalformedEnvelopeException;
 import com.ahmadre.openfle.core.format.ValueType;
@@ -58,6 +59,36 @@ class FieldEncryptorTest {
 
         assertThatThrownBy(() -> encryptor.decryptString(stored, FieldContext.of("user.recoveryCode")))
                 .isInstanceOf(AuthenticationFailedException.class);
+    }
+
+    @Test
+    void decryptString_underAnotherKeyScope_failsLikeAnyOtherCheck() {
+        byte[] random = encryptor.encrypt("s3cret", new FieldContext("customer.iban", "payment"));
+        byte[] queryable = new FieldEncryptor(keys).encrypt("s3cret", new FieldContext("customer.iban", "payment", true));
+        assertThat(Envelope.parse(queryable).algorithm()).isEqualTo(Algorithm.XAES_256_GCM_DET);
+        var otherScope = new FieldContext("customer.iban", "crm");
+
+        Throwable a = catchThrowable(() -> encryptor.decryptString(random, otherScope));
+        Throwable b = catchThrowable(() -> encryptor.decryptString(queryable, otherScope));
+        Throwable c = catchThrowable(() -> encryptor.decryptString(queryable,
+                new FieldContext("customer.iban", "crm", true)));
+
+        assertThat(List.of(a, b, c)).allSatisfy(e -> assertThat(e).isInstanceOf(AuthenticationFailedException.class)
+                .hasMessage("Authentication failed for field customer.iban with data key " + encryptor.keyIdOf(
+                        e == a ? random : queryable)));
+    }
+
+    @Test
+    void decryptString_inOwnScope_readsRandomAndQueryableValues() {
+        var random = new FieldContext("customer.iban", "payment");
+        var queryable = new FieldContext("customer.iban", "payment", true);
+
+        byte[] det = new FieldEncryptor(keys).encrypt("a", queryable);
+        byte[] rnd = encryptor.encrypt("b", random);
+
+        assertThat(Envelope.parse(det).algorithm()).isEqualTo(Algorithm.XAES_256_GCM_DET);
+        assertThat(encryptor.decryptString(det, random)).isEqualTo("a");
+        assertThat(encryptor.decryptString(rnd, queryable)).isEqualTo("b");
     }
 
     @Test

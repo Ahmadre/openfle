@@ -10,6 +10,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.springframework.data.core.TypeInformation;
 import org.springframework.data.mapping.PropertyHandler;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.MongoMappingContext;
@@ -19,8 +20,12 @@ import org.springframework.data.mongodb.core.mapping.Unwrapped;
 
 /**
  * Finds every property annotated with {@link EncryptedField}, starting from the {@code @Document} types of a mapping
- * context and following embedded types, lists and maps. References to other documents are not followed. A type
- * that refers to itself is followed once: its encrypted fields are found where the type first appears.
+ * context and following embedded types, lists and maps, also nested ones such as {@code List<List<Device>>} or
+ * {@code Map<String, List<Device>>}. References to other documents are not followed. A type that refers to itself is
+ * followed once: its encrypted fields are found where the type first appears.
+ *
+ * <p>A stored field name with a dot that is not a path ({@code @Field(name = "a.b", nameType = KEY)}) cannot be told
+ * apart from a nested path, so it is refused on an encrypted field and on every field that leads to one.
  */
 public final class EncryptedFieldScanner {
 
@@ -35,7 +40,7 @@ public final class EncryptedFieldScanner {
             if (entity.isAnnotationPresent(Document.class)) {
                 Set<Class<?>> onPath = new HashSet<>();
                 onPath.add(entity.getType());
-                walk(mappingContext, entity, entity.getCollection(), "", "", onPath, found);
+                walk(mappingContext, entity, entity.getCollection(), "", "", null, onPath, found);
             }
         }
         found.sort(Comparator.comparing(EncryptedFieldLocation::collection).thenComparing(EncryptedFieldLocation::path));
@@ -46,9 +51,12 @@ public final class EncryptedFieldScanner {
      * @param prefix the path of the document that holds the entity's fields, empty for the root
      * @param namePrefix what Spring Data puts in front of every field name of the entity: the prefixes of the
      *     {@code @Unwrapped} properties that lead to it, empty otherwise
+     * @param dotted the first property on the way here whose stored name holds a dot that is not a path, or
+     *     {@code null}
      */
     private void walk(MongoMappingContext mappingContext, MongoPersistentEntity<?> entity, String collection,
-            String prefix, String namePrefix, Set<Class<?>> onPath, List<EncryptedFieldLocation> found) {
+            String prefix, String namePrefix, String dotted, Set<Class<?>> onPath,
+            List<EncryptedFieldLocation> found) {
         entity.doWithProperties((PropertyHandler<MongoPersistentProperty>) property -> {
             if (property.isAssociation() || property.isDbReference() || property.isDocumentReference()) {
                 return;
@@ -60,24 +68,43 @@ public final class EncryptedFieldScanner {
                 MongoPersistentEntity<?> unwrapped = mappingContext.getPersistentEntity(unwrappedType);
                 Unwrapped annotation = property.findAnnotation(Unwrapped.class);
                 if (unwrapped != null && annotation != null && onPath.add(unwrappedType)) {
-                    walk(mappingContext, unwrapped, collection, prefix, namePrefix + annotation.prefix(), onPath,
-                            found);
+                    String unwrappedDotted = dotted != null || !annotation.prefix().contains(".") ? dotted
+                            : describe(entity, property);
+                    walk(mappingContext, unwrapped, collection, prefix, namePrefix + annotation.prefix(),
+                            unwrappedDotted, onPath, found);
                     onPath.remove(unwrappedType);
                 }
                 return;
             }
             String name = namePrefix + property.getFieldName();
             String path = prefix.isEmpty() ? name : prefix + "." + name;
+            String here = dotted != null || !property.getFieldName().contains(".")
+                    || !property.getMongoField().getName().isKey() ? dotted : describe(entity, property);
             EncryptedField annotation = property.findAnnotation(EncryptedField.class);
             if (annotation != null) {
+                if (here != null) {
+                    throw new FieldEncryptionConfigurationException("@EncryptedField on " + describe(entity, property)
+                            + ": the stored name of " + here + " holds a dot that is not a path; give it a name"
+                            + " without a dot");
+                }
                 found.add(new EncryptedFieldLocation(collection, path, context(annotation, entity, property),
                         property.getType(), entity.getType(), property.getName()));
                 return;
             }
-            if (!property.isEntity()) {
-                return;
+            // Lists, arrays and maps, also nested: a map adds a level of keys, a list or array does not.
+            TypeInformation<?> type = property.getTypeInformation();
+            String nestedPath = path;
+            while (type.isCollectionLike() || type.isMap()) {
+                if (type.isMap()) {
+                    nestedPath = nestedPath + "." + EncryptedFieldLocation.MAP_KEYS;
+                }
+                TypeInformation<?> element = type.getActualType();
+                if (element == null || element.equals(type)) {
+                    return;
+                }
+                type = element;
             }
-            Class<?> nestedType = property.getTypeInformation().getRequiredActualType().getType();
+            Class<?> nestedType = type.getType();
             if (onPath.contains(nestedType)) {
                 return;
             }
@@ -86,10 +113,13 @@ public final class EncryptedFieldScanner {
                 return;
             }
             onPath.add(nestedType);
-            walk(mappingContext, nested, collection, property.isMap() ? path + "." + EncryptedFieldLocation.MAP_KEYS : path,
-                    "", onPath, found);
+            walk(mappingContext, nested, collection, nestedPath, "", here, onPath, found);
             onPath.remove(nestedType);
         });
+    }
+
+    private static String describe(MongoPersistentEntity<?> entity, MongoPersistentProperty property) {
+        return entity.getType().getName() + "." + property.getName();
     }
 
     private static FieldContext context(EncryptedField annotation, MongoPersistentEntity<?> entity,

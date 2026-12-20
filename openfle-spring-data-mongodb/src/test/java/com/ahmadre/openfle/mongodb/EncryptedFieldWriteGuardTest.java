@@ -152,7 +152,7 @@ class EncryptedFieldWriteGuardTest {
     }
 
     @Test
-    void filter_throughAMapKey_withAnythingButAnOpenFleValue_isRefused_namingTheField_notTheValue() {
+    void filter_throughAMapKeyOrWithADocumentOrList_withAnythingButAnOpenFleValue_isRefused_namingTheField_notTheValue() {
         var members = membersGuard();
         for (String filter : List.of("{'byKind.mobile.phone': 'plain'}", "{'byKind.mobile.phone': 42}",
                 "{'byKind.mobile.phone': {'$eq': 'plain'}}", "{'byKind.mobile.phone': {'$ne': 'plain'}}",
@@ -164,12 +164,18 @@ class EncryptedFieldWriteGuardTest {
                 "{'$and': [{'byKind.mobile.phone': 'plain'}]}", "{'$nor': [{'byKind.mobile.phone': 'plain'}]}",
                 "{'byKind.mobile': {'phone': 'plain'}}", "{'byKind.mobile': {'$eq': {'phone': 'plain'}}}",
                 "{'byKind.mobile': {'$in': [{'kind': 'm', 'phone': 'plain'}]}}",
-                "{'byKind.mobile.phone.inner': 'plain'}")) {
+                "{'byKind.mobile.phone.inner': 'plain'}", "{'byKind': {'mobile': {'phone': 'plain'}}}",
+                "{'byKind': {'$in': [{'mobile': {'phone': 'plain'}}]}}", "{'contacts': [{'phone': 'plain'}]}",
+                "{'contacts': {'$all': [{'kind': 'm', 'phone': 'plain'}]}}")) {
             assertThatThrownBy(() -> members.checkFilter("members", doc(filter))).as(filter)
                     .isInstanceOf(EncryptedFieldNotQueryableException.class)
                     .hasMessageContaining("contact.phone")
                     .hasMessageNotContaining("plain");
         }
+        assertThatThrownBy(() -> members.checkFilter("members", doc("{'address': {'zip': 'plain'}}")))
+                .isInstanceOf(EncryptedFieldNotQueryableException.class)
+                .hasMessageContaining("address.zip")
+                .hasMessageNotContaining("plain");
         assertThatThrownBy(() -> members.checkFilter("members", doc("{'byKind.mobile.phone': {'$gt': " + BIN + "}}")))
                 .hasMessageContaining("$gt");
         assertThatThrownBy(() -> members.checkFilter("members", new BsonDocument("byKind.mobile.phone",
@@ -177,14 +183,16 @@ class EncryptedFieldWriteGuardTest {
     }
 
     @Test
-    void filter_throughAMapKey_withOpenFleValuesNullAndExistence_passes_andOtherPathsAreLeftToTheConverter() {
+    void filter_withOpenFleValuesNullAndExistence_passes_andConditionsOnTheFieldItselfAreLeftToTheConverter() {
         var members = membersGuard();
         for (String filter : List.of("{'byKind.mobile.phone': " + BIN + "}", "{'byKind.mobile.phone': null}",
                 "{'byKind.mobile.phone': {'$eq': " + BIN + "}}", "{'byKind.mobile.phone': {'$ne': null}}",
                 "{'byKind.mobile.phone': {'$in': [" + BIN + ", null]}}", "{'byKind.mobile.phone': {'$nin': []}}",
                 "{'byKind.mobile.phone': {'$exists': true}}", "{'byKind.mobile.phone': {'$type': 'binData'}}",
                 "{'byKind.mobile.phone': {'$not': {'$in': [" + BIN + "]}}}", "{'byKind.mobile': {'phone': " + BIN + "}}",
-                "{'byKind.mobile': {'$exists': true}}", "{'byKind': {'mobile': {'phone': 'plain'}}}",
+                "{'byKind.mobile': {'$exists': true}}", "{'byKind': {'mobile': {'phone': " + BIN + "}}}",
+                "{'byKind': {'$exists': true}}", "{'contacts': {'$size': 2}}", "{'contacts': [{'phone': " + BIN + "}]}",
+                "{'address': {'zip': null}}", "{'contacts': {'$elemMatch': {'phone': 'plain'}}}",
                 "{'email': 'plain'}", "{'contacts.phone': 'plain'}", "{'_id': 'm1', 'tenant': 'plain'}",
                 "{'$expr': {'$eq': ['$byKind.mobile.phone', 'plain']}}")) {
             assertThatCode(() -> members.checkFilter("members", doc(filter))).as(filter)

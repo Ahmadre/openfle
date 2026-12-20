@@ -47,11 +47,15 @@ public final class DataKeys {
     private final Clock clock;
     private final LongSupplier nanoTime;
     private final Set<UUID> revoked;
-    private final ConcurrentHashMap<UUID, Expiring<Resolved>> byId = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Expiring<Unwrapped>> byId = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Expiring<ActiveKey>> activeByScope = new ConcurrentHashMap<>();
 
     /** The active key of a scope and whether the scope held other keys when it was read. */
     private record ActiveKey(UUID id, boolean changing) {
+    }
+
+    /** An unwrapped key and the scope it was wrapped for. */
+    private record Unwrapped(Resolved key, String scope) {
     }
 
     /**
@@ -221,12 +225,29 @@ public final class DataKeys {
      * @throws RevokedDataKeyException if the configuration revokes the key
      */
     public Resolved byId(UUID id) {
+        return unwrapped(id).key();
+    }
+
+    /**
+     * Returns the scope of a key. The scope is bound into the wrapping of the key, so changing it in the key store
+     * makes the key fail to unwrap.
+     *
+     * @param id the key id from a value
+     * @return the key scope
+     * @throws UnknownDataKeyException if the store has no such key
+     * @throws RevokedDataKeyException if the configuration revokes the key
+     */
+    public String scopeOf(UUID id) {
+        return unwrapped(id).scope();
+    }
+
+    private Unwrapped unwrapped(UUID id) {
         Objects.requireNonNull(id, "id");
         if (revoked.contains(id)) {
             throw new RevokedDataKeyException(id);
         }
         long now = nanoTime.getAsLong();
-        Expiring<Resolved> cached = byId.get(id);
+        Expiring<Unwrapped> cached = byId.get(id);
         if (cached != null && cached.validAt(now, cacheNanos)) {
             return cached.value();
         }
@@ -334,16 +355,16 @@ public final class DataKeys {
                 () -> new FieldEncryptionException("No active data key for scope " + scope + " after creating one"));
     }
 
-    private Resolved resolve(StoredDataKey key, long now) {
-        Expiring<Resolved> cached = byId.get(key.id());
+    private Unwrapped resolve(StoredDataKey key, long now) {
+        Expiring<Unwrapped> cached = byId.get(key.id());
         if (cached != null && cached.validAt(now, cacheNanos)) {
             return cached.value();
         }
         byte[] raw = encryptor.unwrap(key.masterKeyId(), key.wrapped(), wrapAad(key.id(), key.scope()));
         try {
-            var resolved = new Resolved(key.id(), new Xaes256Gcm(raw));
-            byId.put(key.id(), new Expiring<>(resolved, now));
-            return resolved;
+            var unwrapped = new Unwrapped(new Resolved(key.id(), new Xaes256Gcm(raw)), key.scope());
+            byId.put(key.id(), new Expiring<>(unwrapped, now));
+            return unwrapped;
         } finally {
             Arrays.fill(raw, (byte) 0);
         }

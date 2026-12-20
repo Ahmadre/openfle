@@ -48,10 +48,12 @@ import org.springframework.cglib.proxy.InvocationHandler;
  * aggregations with {@code $out} or {@code $merge}, or client-level bulk writes.
  *
  * <p>It also checks the conditions that the converter does not see: Spring Data does not resolve a path through a
- * map key ({@code byKind.mobile.phone}) to the property behind it. In the filters of reads, counts, deletes and
- * updates and in the leading {@code $match} stages of aggregations, a condition on an encrypted field reached through
- * a map key may hold an OpenFLE value or {@code null}, compared with {@code $eq}, {@code $ne}, {@code $in} or
- * {@code $nin}, or ask for {@code $exists} or {@code $type}; anything else ends in
+ * map key ({@code byKind.mobile.phone}) to the property behind it, and passes a document or list given as such, not as
+ * an object, to MongoDB as it is ({@code {byKind: {mobile: {phone: ...}}}}). In the filters of reads, counts, deletes
+ * and updates and in the leading {@code $match} stages of aggregations, a condition on an encrypted field reached
+ * through a map key may hold an OpenFLE value or {@code null}, compared with {@code $eq}, {@code $ne}, {@code $in} or
+ * {@code $nin}, or ask for {@code $exists} or {@code $type}; a document or list compared as a whole may hold only
+ * OpenFLE values or {@code null} at the paths of encrypted fields inside it; anything else ends in
  * {@link EncryptedFieldNotQueryableException} before the filter is sent. Conditions inside {@code $expr} are not
  * checked.
  *
@@ -214,16 +216,15 @@ public final class EncryptedFieldWriteGuard {
                 for (Relation relation : relations(segments(key), outer.segments())) {
                     var scoped = new Scoped(outer.target(), outer.segments(),
                             outer.viaMapKey() || relation.viaMapKey());
-                    if (!scoped.viaMapKey()) {
-                        continue;
-                    }
-                    if (relation.inside()) {
-                        throw notQueryable(scoped, "a path inside the field");
-                    }
-                    if (relation.remaining().isEmpty()) {
-                        operand(scoped, value);
-                    } else {
+                    if (!relation.inside() && !relation.remaining().isEmpty()) {
+                        // A document or list holding the field: Spring Data converts objects, but passes a document
+                        // or list given as such on unchanged, also on a path it resolves.
                         above(scoped, value, relation.remaining());
+                    } else if (scoped.viaMapKey()) {
+                        if (relation.inside()) {
+                            throw notQueryable(scoped, "a path inside the field");
+                        }
+                        operand(scoped, value);
                     }
                 }
             }
