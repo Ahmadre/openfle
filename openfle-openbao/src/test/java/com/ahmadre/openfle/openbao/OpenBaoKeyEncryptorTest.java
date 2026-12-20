@@ -90,7 +90,8 @@ class OpenBaoKeyEncryptorTest {
     @Test
     void policyWithoutDecrypt_failsWithAClearMessage() {
         String encryptOnly = DevOpenBao.tokenWithPolicy(
-                "path \"transit/encrypt/" + key + "\" { capabilities = [\"update\"] }\n");
+                "path \"transit/encrypt/" + key + "\" { capabilities = [\"update\"] }\n"
+                        + "path \"transit/keys/" + key + "\" { capabilities = [\"read\"] }\n");
         var encryptor = encryptor(key, OpenBaoAuth.token(DevOpenBao.file(dir, encryptOnly)));
         byte[] wrapped = encryptor.wrap(DATA_KEY, AAD);
 
@@ -194,6 +195,19 @@ class OpenBaoKeyEncryptorTest {
 
         assertThatThrownBy(() -> encryptor.isCurrent(encryptor.activeId(), "vault:v1:AAAA".getBytes(
                 StandardCharsets.UTF_8)))
+                .isInstanceOf(FieldEncryptionException.class)
+                .hasMessageContaining("aes128-gcm96")
+                .hasMessageContaining("aes256-gcm96, chacha20-poly1305, xchacha20-poly1305");
+    }
+
+    @Test
+    void wrap_withAKeyOfAType_otherThanThe256BitAeadTypes_fails_beforeSendingTheDataKey() {
+        String weak = DevOpenBao.newKey("aes128-gcm96");
+        String readOnly = DevOpenBao.tokenWithPolicy(
+                "path \"transit/keys/" + weak + "\" { capabilities = [\"read\"] }\n");
+        var encryptor = encryptor(weak, OpenBaoAuth.token(DevOpenBao.file(dir, readOnly)));
+
+        assertThatThrownBy(() -> encryptor.wrap(DATA_KEY, AAD))
                 .isInstanceOf(FieldEncryptionException.class)
                 .hasMessageContaining("aes128-gcm96")
                 .hasMessageContaining("aes256-gcm96, chacha20-poly1305, xchacha20-poly1305");

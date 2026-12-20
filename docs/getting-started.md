@@ -22,7 +22,7 @@ public record Customer(@Id String id, String name, @EncryptedField("customer.ema
 ```
 
 `String` and `byte[]` fields can be encrypted, on the document itself and in embedded documents,
-also inside lists and maps of embedded documents. Other types fail at startup.
+also inside lists and maps of embedded documents, nested ones included. Other types fail at startup.
 
 The value of the annotation is the field name. It goes into every encrypted value, and a value
 only decrypts under the same name. That is what stops someone from copying an encrypted value
@@ -98,6 +98,8 @@ The application stops with a message that names class and property if
 
 - an annotated field has another type than `String` or `byte[]`,
 - a field name or key scope breaks the character rule,
+- a stored field name on the way to an encrypted field holds a dot that is not a path
+  (`@Field(name = "a.b", nameType = KEY)`),
 - the same field name and key scope is queryable in one place and not in another,
 - Spring Data would not use the OpenFLE converter for an annotated field,
 - there are annotated fields but no master key,
@@ -152,9 +154,19 @@ The starter puts the application's `MongoClient` behind a write guard. Before an
 MongoDB, it looks at every insert, replacement, update, update pipeline and bulk write, and at the
 filter of an upsert, whose equality conditions MongoDB copies into the new document. It uses the
 field names as stored: `@Field` names, the prefixes of `@Unwrapped`, map keys and array positions.
-At an encrypted field it lets through an OpenFLE value, `null` and `$unset`, `$pull`, `$pullAll`
-and `$pop`. Anything else ends in `UnencryptedWriteException`, before the write. It does not see
-`runCommand`, aggregations with `$out` or `$merge`, or client-level bulk writes.
+At an encrypted field it lets through an OpenFLE value, `null`, `$unset` and `$pop`. Anything else
+ends in `UnencryptedWriteException`, before the write. It also checks the filters of reads, counts,
+deletes and updates, the conditions of `$pull` and `$pullAll`, array filters, the `$elemMatch` of
+a projection, `min` and `max`, the partial filters of indexes and the leading `$match` stages of
+aggregations and views: a condition on an encrypted field may hold only OpenFLE values or `null`,
+which is what Spring Data's converter produces. A filter that Spring Data did not convert, for
+example one written for the driver or a document given as such, ends in
+`EncryptedFieldNotQueryableException` before it is sent. Copies of the client made with
+`withWriteConcern`, `withTimeout` and the other `with...` methods are guarded as well; a bulk write
+of the client itself (`MongoClient.bulkWrite`) is refused, because its models do not show what
+they write. The guard does not see `runCommand`, aggregations with `$out` or `$merge`, conditions
+inside `$expr`, `$text`, `$where` and `$jsonSchema`, aggregation expressions in projections, or
+reads through a view.
 `openfle.write-guard=false` turns it off. For a client of your own, wrap it with
 `new EncryptedFieldWriteGuard(locations).guard(client)`.
 

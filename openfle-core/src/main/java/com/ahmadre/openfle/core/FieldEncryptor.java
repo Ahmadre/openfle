@@ -22,12 +22,14 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
  * Encrypts and decrypts single field values in format 1. The field name is bound into every value: a value copied
- * into a field with another name does not decrypt. A queryable field ({@link FieldContext#queryable()}) is encrypted
+ * into a field with another name does not decrypt. A value decrypts only with a data key of the field's key scope or
+ * of its queryable scope, so it does not decrypt in a field with the same name and another key scope either. A queryable field ({@link FieldContext#queryable()}) is encrypted
  * with algorithm {@code 0x02} under the data keys of {@link FieldContext#dataKeyScope()}, so the same value gives the
  * same bytes; every field reads values of both algorithms.
  *
@@ -336,13 +338,19 @@ public final class FieldEncryptor {
             throw new MalformedEnvelopeException("Field " + context.name() + " holds a value of type "
                     + envelope.type() + " where " + expected + " is expected");
         }
-        DataKeys.Resolved key = keys.byId(envelope.keyId());
+        DataKeys.Resolved key = keys.byId(envelope.keyId(),
+                        Set.of(context.keyScope(), context.keyScope() + FieldContext.QUERYABLE_SUFFIX))
+                .orElseThrow(() -> authenticationFailed(context, envelope));
         try {
             return key.aead().open(envelope.nonce(), envelope.ciphertext(), aad(envelope.header(), context));
         } catch (AuthenticationFailedException e) {
-            throw new AuthenticationFailedException(
-                    "Authentication failed for field " + context.name() + " with data key " + envelope.keyId());
+            throw authenticationFailed(context, envelope);
         }
+    }
+
+    private static AuthenticationFailedException authenticationFailed(FieldContext context, Envelope envelope) {
+        return new AuthenticationFailedException(
+                "Authentication failed for field " + context.name() + " with data key " + envelope.keyId());
     }
 
     /** Header (21 bytes) followed by the field name in UTF-8. */

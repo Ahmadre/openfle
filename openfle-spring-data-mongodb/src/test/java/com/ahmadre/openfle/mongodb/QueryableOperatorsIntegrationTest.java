@@ -320,6 +320,44 @@ class QueryableOperatorsIntegrationTest extends MongoIntegrationTest {
         assertThat(wrongType.getMessage()).doesNotContain("42");
     }
 
+
+    /**
+     * Spring Data converts a document or list given as an object, but sends one given as such unchanged, also on a
+     * path it resolves. The guard refuses it before anything is sent when it holds an encrypted field.
+     */
+    @Test
+    void literalDocumentsAndLists_holdingAnEncryptedField_areRefusedByTheGuard_objectsAreConverted() {
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.find(query(where("byKind").is(new Document("mobile",
+                        new Document("kind", "mobile").append("phone", "+49-170-4")))), Member.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.find(query(where("contacts").is(List.of(
+                        new Document("kind", "mobile").append("phone", "+49-170-5"),
+                        new Document("kind", "home").append("phone", "+49-2151-5")))), Member.class));
+
+        refused(EncryptedFieldNotQueryableException.class, "member.email",
+                () -> template.find(query(where("email").is(E3)), Document.class, "members"));
+        refused(EncryptedFieldNotQueryableException.class, "member.email",
+                () -> template.aggregate(Aggregation.newAggregation(Aggregation.match(where("email").is(E3))),
+                        "members", Document.class));
+        refused(EncryptedFieldNotQueryableException.class, "contact.phone",
+                () -> template.updateMulti(query(where("tenant").is("t0")),
+                        new Update().set("contacts.$[c].kind", "x").filterArray(where("c.phone").is("+49-170-4")),
+                        Member.class));
+
+        allowed(List.of("m4"), () -> ids(template.find(query(where("byKind").is(Map.of("mobile",
+                new Member.Contact("mobile", "+49-170-4")))), Member.class)));
+        allowed(List.of("m4"), () -> ids(template.find(query(where("byKind.mobile").is(
+                new Member.Contact("mobile", "+49-170-4"))), Member.class)));
+        allowed(List.of("m5"), () -> ids(template.find(query(where("contacts").is(List.of(
+                new Member.Contact("mobile", "+49-170-5"), new Member.Contact("home", "+49-2151-5")))),
+                Member.class)));
+        allowed(List.of("m0", "m2", "m4", "m6", "m8"), () -> ids(template.find(query(where("address").is(
+                new Document("zip", "47800"))), Member.class)));
+        allowed(List.of("m1", "m3", "m5", "m7", "m9"), () -> ids(template.find(query(where("address").in(
+                new Member.Address("47801"))), Member.class)));
+    }
+
     private void allowed(Object expected, Supplier<Object> action) {
         SENT.clear();
         Object result = action.get();

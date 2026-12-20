@@ -96,10 +96,16 @@ public final class OpenBaoKeyEncryptor implements KeyEncryptor {
         return Set.of(id);
     }
 
+    /**
+     * Wraps a data key with the Transit key, after checking that the key is of one of the 256-bit AEAD types.
+     *
+     * @throws FieldEncryptionException if the Transit key is of another type
+     */
     @Override
     public byte[] wrap(byte[] dataKey, byte[] aad) {
         Objects.requireNonNull(dataKey, "dataKey");
         Objects.requireNonNull(aad, "aad");
+        latestVersion();
         Base64.Encoder base64 = Base64.getEncoder();
         JsonNode answer = client.post(mount + "/encrypt/" + keyName,
                 Map.of("plaintext", base64.encodeToString(dataKey), "associated_data", base64.encodeToString(aad)));

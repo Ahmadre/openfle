@@ -6,6 +6,43 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- A value decrypts only with a data key of the field's key scope or of its queryable scope
+  (`<scope>/det`). Before, a value copied into a field with the same name and another key scope
+  decrypted there as well. Changing the `key` of an `@EncryptedField` that already holds values
+  therefore makes those values unreadable; move them yourself, with `FieldEncryptor` under the
+  old and the new field. New: `DataKeys.byId(UUID, Set<String>)`.
+- The write guard checks every condition on an encrypted field in a filter, not only those
+  reached through a map key: a condition may hold only OpenFLE values or `null`, also in a document
+  or list compared as a whole, in a filter set later with `FindIterable.filter` or
+  `DistinctIterable.filter`, and in array filters. Spring Data converts the conditions of its
+  queries, so they pass; a filter written for the driver, a query that names only a collection or
+  a document given as such (`where("byKind").is(new Document(...))`) is refused before it is sent.
+  In the filter of an upsert, the elements of `$in` and `$all` must be OpenFLE values or `null`
+  as well. The same check covers the conditions of `$pull` and `$pullAll`, the `$elemMatch` of a
+  projection, `min` and `max`, the partial filter of an index and the leading `$match` stages of a
+  view.
+- Copies of a guarded client made with `withWriteConcern`, `withTimeout` and the other `with...`
+  methods are guarded as well. A bulk write of the client itself (`MongoClient.bulkWrite`) is
+  refused while encrypted fields are known, because its models do not show what they write; use
+  Spring Data or the `bulkWrite` of each collection.
+- `OpenBaoKeyEncryptor.wrap` checks the type of the Transit key before it sends a data key, as
+  `isCurrent` already did, so a key of another type is refused from the first data key on.
+- The application stops at startup if a stored name on the way to an encrypted field cannot be
+  told apart from a path: a dot in a name stored as one key
+  (`@Field(name = "a.b", nameType = KEY)`), a part `*`, or a part starting with `$`.
+- The migration matches the document it rewrites with `$expr`, so that a guarded client lets the
+  old value through. When a guarded client refuses to write a field back, because a value in it
+  stays unencrypted next to a changed one, the migration counts the field as failed and goes on,
+  as it does for a duplicate key; before, the exception stopped the run.
+
+### Fixed
+
+- Encrypted fields inside nested lists and maps, such as `List<List<Device>>` or
+  `Map<String, List<Device>>`, and inside generic types such as `Box<Device>`, are found at
+  startup, migrated and covered by the write guard.
+
 ## [1.2.2] - 2026-12-17
 
 ### Changed
